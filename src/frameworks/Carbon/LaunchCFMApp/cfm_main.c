@@ -31,7 +31,8 @@ static int is_pef(const struct cfm_file *file)
 int cfm_main(int argc, char **argv, const struct cfm_host *host, FILE *err)
 {
 	const char *path, *base;
-	struct cfm_file file;
+	struct cfm_file file, container;
+	struct classic_ppc_range ppc = { 0 };
 	struct cfm_fragment fragment;
 	struct cfm_error e;
 	char msg[200], sysmsg[200];
@@ -45,7 +46,7 @@ int cfm_main(int argc, char **argv, const struct cfm_host *host, FILE *err)
 		return 2;
 	}
 	path = argv[1];
-	loaded = cfm_file_load(path, host, &file, msg, sizeof msg);
+	loaded = cfm_file_load_application(path, host, &file, msg, sizeof msg);
 	if (!loaded && !file.regular)
 		return fail(err, path, msg);
 	/* Darling's System resources go into the chain first, so that the application's own file, opened after it, is above it and
@@ -58,21 +59,34 @@ int cfm_main(int argc, char **argv, const struct cfm_host *host, FILE *err)
 		fprintf(err, "LaunchCFMApp: %s: warning: no System resources: %s\n", path, sysmsg);
 	/* a regular file whose data fork is not a PEF container (a classic CODE application's is empty, bare or in MacBinary) goes to
 	   the classic back end's kind check. A PEF container, CFM-68K ones included, stays here. */
+	container = file;
 	if (!loaded || !is_pef(&file)) {
-		status = classic_launch(path, loaded ? &file : NULL, host, err);
+		status = classic_launch(path, file.wrapped ? &file : NULL, host, err, &ppc);
 		if (status != CLASSIC_LAUNCH_NOT_CLASSIC)
 			return status;
 		if (!loaded)
 			return fail(err, path, msg);
+		if (ppc.found) {
+			/* Keep file intact for MacBinary metadata, the resource fork and
+			   screen setup. Bound both the PEF reader and the init block. */
+			if (ppc.offset >= file.length || ppc.length > file.length - ppc.offset)
+				return fail(err, path, "cfrg 0 application outside the data fork");
+			container.data += ppc.offset;
+			container.address += ppc.offset;
+			container.length = ppc.length ? ppc.length : file.length - ppc.offset;
+			if (container.length < 12 || memcmp(container.data, "Joy!peffpwpc", 12) != 0)
+				return fail(err, path, "cfrg 0 application is not a PowerPC PEF");
+		} else if (!file.wrapped)
+			return fail(err, path, "neither a PEF container nor a MacBinary file");
 	}
-	if (cfm_prepare(file.data, file.length, host, &fragment, &e) != CFM_OK)
+	if (cfm_prepare(container.data, container.length, host, &fragment, &e) != CFM_OK)
 		return fail_error(err, path, &e);
 	if (cfm_resfork_open(path, &file, host, msg, sizeof msg) == CFM_RESFORK_FAILED)
 		return fail(err, path, msg);
 	if (!host->map(host->ctx, CFM_PAGE_SIZE, &block, &block_address))
 		return fail(err, path, "cannot map memory for the fragment initialization block");
 	base = strrchr(path, '/');
-	cfm_init_block_fill(block, block_address, file.address, (uint32_t)file.length, base != NULL ? base + 1 : path);
+	cfm_init_block_fill(block, block_address, container.address, (uint32_t)container.length, base != NULL ? base + 1 : path);
 	if (!classic_process_lowmem(path, host, err))
 		return 1;
 	classic_process_screen(path, &file, host);

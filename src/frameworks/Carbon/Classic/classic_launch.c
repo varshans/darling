@@ -433,8 +433,24 @@ static enum classic_status make_init_block(struct classic_launch *l, const struc
 	return CLASSIC_OK;
 }
 
-int classic_launch_prepare(struct classic_launch *l, const char *path, const struct cfm_file *file, const struct cfm_host *host,
-	FILE *err)
+/* Data fork locators use the same two words as the type and ID of a
+   resource locator. Follow the CFM-68K loader's resource order, skipping
+   libraries and other architectures. Multiverse.r gives the usage and
+   locator values (kApplicationCFrag and kDataForkCFragLocator). */
+static int select_ppc(void *ctx, const struct classic_cfrg_member *m)
+{
+	struct classic_ppc_range *ppc = ctx;
+
+	if (m->arch != CLASSIC_FOURCC('p', 'w', 'p', 'c') || m->usage != 1 || m->where != 1)
+		return 0;
+	ppc->found = 1;
+	ppc->offset = m->type;
+	ppc->length = m->id;
+	return 1;
+}
+
+static int prepare(struct classic_launch *l, const char *path, const struct cfm_file *file, const struct cfm_host *host,
+	FILE *err, struct classic_ppc_range *ppc)
 {
 	struct launch_io io = { host, err, path };
 	struct classic_host ch = { &io, io_map, io_warn, io_low };
@@ -468,6 +484,13 @@ int classic_launch_prepare(struct classic_launch *l, const char *path, const str
 	if (classic_carbon_host_bind(&l->carbon, host, &e) || classic_kind(&res, &kind, &e)) {
 		res_guard_restore(&guard, 1);
 		return fail(&io, e.message);
+	}
+	if (kind == CLASSIC_KIND_PPC && ppc) {
+		int present;
+		enum classic_status st = classic_cfrg_walk(&res, select_ppc, ppc, &present, &e);
+
+		res_guard_restore(&guard, 1);
+		return st == CLASSIC_OK ? CLASSIC_LAUNCH_NOT_CLASSIC : fail(&io, e.message);
 	}
 	/* a resource fork with no CODE 0 is a document, not an application: close it and restore CurResFile and ResErr */
 	if ((kind != CLASSIC_KIND_CODE && kind != CLASSIC_KIND_CFM68K) || !res_get(&l->carbon, CLASSIC_RES_CODE, 0, &code0, &code0_length)) {
@@ -715,14 +738,21 @@ int classic_process_lowmem(const char *path, const struct cfm_host *host, FILE *
 	return 1;
 }
 
-int classic_launch(const char *path, const struct cfm_file *file, const struct cfm_host *host, FILE *err)
+int classic_launch_prepare(struct classic_launch *l, const char *path, const struct cfm_file *file, const struct cfm_host *host,
+	FILE *err)
+{
+	return prepare(l, path, file, host, err, NULL);
+}
+
+int classic_launch(const char *path, const struct cfm_file *file, const struct cfm_host *host, FILE *err,
+	struct classic_ppc_range *ppc)
 {
 	static struct classic_launch state;  /* the Memory Manager and the accessors point into it for the life of the process */
 	struct launch_io io = { host, err, path };
 	int status;
 
 	classic_launch_free(&state);
-	status = classic_launch_prepare(&state, path, file, host, err);
+	status = prepare(&state, path, file, host, err, ppc);
 	if (status != 0)
 		return status;
 	/* a CFM-68K application starts at its init and main vectors (classic_run), not at CODE 0's entry, which runs into CODE 6 (CFM68K.md 7.5) */

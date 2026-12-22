@@ -105,8 +105,10 @@ static struct {
 	int result;
 } cl;
 
-int classic_launch(const char *path, const struct cfm_file *file, const struct cfm_host *host, FILE *err)
+int classic_launch(const char *path, const struct cfm_file *file, const struct cfm_host *host, FILE *err,
+	struct classic_ppc_range *ppc)
 {
+	(void)ppc;
 	cl.calls++;
 	snprintf(cl.path, sizeof cl.path, "%s", path);
 	cl.file = file;
