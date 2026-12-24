@@ -41,7 +41,7 @@ TRIPLES = {"x86_64": "x86_64-apple-darwin20", "arm64": "aarch64-apple-darwin20",
 # the files of a host-tools-build directory (src/CMakeLists.txt copies them into the build tree)
 HOST_TOOLS = ["ld64/{t}-ld", "ar/{t}-ar", "ar/{t}-ranlib", "misc/lipo", "misc/{t}-install_name_tool",
               "buildtools/elfdep", "buildtools/getuuid", "buildtools/adhoc-sign", "buildtools/iconset2icns",
-              "wrapgen/wrapgen", "rtsig"]
+              "buildtools/macho-interface", "wrapgen/wrapgen", "rtsig"]
 FAT_MAGICS = {b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca"}
 MACHO_MAGICS = {b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
                 b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca"}
@@ -196,6 +196,8 @@ def unit_key(cfg, unit, arch, env, memo=None):
         "definition": u,
         "pack_version": cfg["pack_version"],
     }
+    if u.get("mode") == "host-tools":
+        inputs["host_tools"] = HOST_TOOLS
     key = sha256(inputs)
     first = sorted(u["paths"])[0]
     memo[unit, arch] = {"unit": unit, "arch": arch, "key": key, "sha12": git_id(first)[:12], "inputs": inputs}

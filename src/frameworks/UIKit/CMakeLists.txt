@@ -4,6 +4,9 @@ remove_sdk_framework(UIKit)
 generate_sdk_framework(UIKit VERSION A HEADER "include/UIKit")
 
 # UIKit exists only for 64-bit processes, so no 32-bit slice is built.
+if (NOT DARLING_ARCHS_64BIT)
+    return()
+endif()
 set(DARLING_LIB_64BIT_ONLY TRUE)
 
 # UIKit is the public umbrella of a Mac Catalyst process: the headers are
