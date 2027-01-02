@@ -511,6 +511,44 @@ static void test_resource_fork_other_link(void)
 	CHECK(unlink(second) == 0);
 }
 
+// Linux appends " (deleted)" to the descriptor path after unlink. A file
+// literally named that way has its own fork. The open file still has a
+// second link and its own editable fork (macOS 27.3.1, APFS).
+static void test_resource_fork_deleted_collision(void)
+{
+	const char* first = P("gone");
+	const char* remaining = P("remaining");
+	const char* neighbour = P("gone (deleted)");
+	enum { size = 128 * 1024 };
+	unsigned char* data = pattern(size, 9);
+	unsigned char* back = malloc(size);
+	char buf[4];
+
+	CHECK(back != NULL);
+	if (back)
+	{
+		make_file("gone", "");
+		int fd = open(first, O_RDWR);
+		CHECK(fd >= 0);
+		CHECK(fsetxattr(fd, RF, "abc", 3, 0, 0) == 0);
+		CHECK(link(first, remaining) == 0);
+		CHECK(unlink(first) == 0);
+		make_file("gone (deleted)", "");
+		CHECK(setxattr(neighbour, RF, data, size, 0, 0) == 0);
+		CHECK(fsetxattr(fd, RF, "Z", 1, 1, 0) == 0);
+		CHECK(getxattr(remaining, RF, buf, sizeof(buf), 0, 0) == 3 && !memcmp(buf, "aZc", 3));
+		CHECK(fremovexattr(fd, RF, 0) == 0);
+		CHECK(fgetxattr(fd, RF, NULL, 0, 0, 0) == -1 && errno == ENOATTR);
+		CHECK(getxattr(remaining, RF, NULL, 0, 0, 0) == -1 && errno == ENOATTR);
+		CHECK(getxattr(neighbour, RF, back, size, 0, 0) == size && !memcmp(data, back, size));
+		close(fd);
+		CHECK(unlink(remaining) == 0);
+		CHECK(unlink(neighbour) == 0);
+	}
+	free(back);
+	free(data);
+}
+
 static void count_signal(int sig)
 {
 }
@@ -1042,6 +1080,7 @@ int main(int argc, char** argv)
 	test_resource_fork_deleted_suffix();
 	test_resource_fork_concurrent_writes();
 	test_resource_fork_other_link();
+	test_resource_fork_deleted_collision();
 	test_resource_fork_writes_with_signals();
 	test_resource_fork_empty_write();
 	test_large_named_attribute();
