@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 
 class VoiceProcessor
@@ -27,10 +28,12 @@ public:
 	VoiceProcessor& operator=(const VoiceProcessor&) = delete;
 
 	// Sound handed to the speaker. hostSeconds is when its first frame is heard, on the clock that capture() uses.
-	void playback(const float* samples, size_t frames, double hostSeconds);
+	// sampleTime is the number the device gives that frame, not a number if it has none. It tells missing sound from a
+	// corrected clock.
+	void playback(const float* samples, size_t frames, double hostSeconds, double sampleTime = std::numeric_limits<double>::quiet_NaN());
 
 	// Processes frames of the microphone in place. hostSeconds is when the first frame was recorded.
-	void capture(float* samples, size_t frames, double hostSeconds);
+	void capture(float* samples, size_t frames, double hostSeconds, double sampleTime = std::numeric_limits<double>::quiet_NaN());
 
 	// The delay capture() adds, in frames of the microphone. Constant for the life of the object.
 	size_t latencyFrames() const;

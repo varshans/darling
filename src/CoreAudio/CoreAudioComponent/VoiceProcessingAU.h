@@ -45,10 +45,12 @@ protected:
 
 private:
 	std::atomic<UInt32>* setting(AudioUnitPropertyID inID);
+	double hostSeconds(const AudioTimeStamp& time) const;
 
 	std::atomic<UInt32> m_bypass{0}, m_automaticGain{1}, m_muted{0};
 	// Replaced only while no device runs
 	std::unique_ptr<VoiceProcessor> m_processor;
+	double m_secondsPerTick = 0.0;
 	AUVoiceIOOtherAudioDuckingConfiguration m_ducking = { false, kAUVoiceIOOtherAudioDuckingLevelDefault };
 };
 

@@ -63,7 +63,7 @@ foreach(kind IN ITEMS nw na)
 endforeach()
 
 enable_testing()
-foreach(suite IN ITEMS echo drift jitter-drift talk-restart mic edges threads cpu)
+foreach(suite IN ITEMS echo timing drift jitter-drift talk-restart mic edges threads cpu)
 	add_test(NAME voice-processor-${suite} COMMAND VoiceProcessorTest "${suite}")
 	set_tests_properties(voice-processor-${suite} PROPERTIES TIMEOUT 59)
 endforeach()
