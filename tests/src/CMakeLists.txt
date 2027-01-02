@@ -112,7 +112,7 @@ if (DARLING_PPC)
 		jswap1 launch1 lmq1 lowram1 lseg3 lseg5 mbar0 mbarlist1 meastext1 mem24 memfam1 memrealloc1 memutil1 menu1 menulist1 mmppc1
 		mmppc2 mmppc3 mplock1 nm1 odoc1 onebit1 openapp1 openrf1 openwd1 osflags1 pal1 paramtext1 partition1 pbrec1 pixmap24 portrgn1 preload1 print1
 		procinfo1 pt1 qderr1 qtmovie1 rec1 regs1 report1 reswrite1 rgn1 romver1 sane1 scrap1 screenclut1 scriptutil1 seghigh1 setvinfo1
-		slotint1 slotvbl1 snd65 sndalign1 sndcmd1 sndrv1 sound1 strhandle1 strings1 strip1 swmmu1 sysfolder1 sysmap1 sysres1 tbutil1
+		slotint1 slotvbl1 snd65 sndalign1 sndcmd1 sndrv1 sndrv2 sound1 strhandle1 strings1 strip1 swmmu1 sysfolder1 sysmap1 sysres1 tbutil1
 		tedisp1 tejust1 tesel1 tm1 trace1 vbl1 vbltrap1 vblwait1 vinfo1 vols1 vpath1 vref1 vsize1)
 		add_test(NAME classic_${fixture}_run COMMAND sh ${CMAKE_SOURCE_DIR}/tests/m68k-classic/run-fixture.sh
 			${fixture} ${CMAKE_CURRENT_BINARY_DIR}/m68k/${fixture})
@@ -165,6 +165,10 @@ if (DARLING_PPC)
 	add_test(NAME cfm_menus_pef COMMAND /bin/bash ${CMAKE_SOURCE_DIR}/tests/ppc-cfm/check_menus_pef.sh
 		$<TARGET_FILE:make_pef_cfm_fixture> ${CMAKE_CURRENT_BINARY_DIR}/menus-pef)
 	set_tests_properties(cfm_menus_pef PROPERTIES TIMEOUT 600)
+	# the font menu of an InterfaceLib program, with the settings for its fonts (PEF); it writes settings, so it runs alone
+	add_test(NAME cfm_fontlist_pef COMMAND /bin/bash ${CMAKE_SOURCE_DIR}/tests/ppc-cfm/check_fontlist_pef.sh
+		$<TARGET_FILE:make_pef_cfm_fixture> ${CMAKE_CURRENT_BINARY_DIR}/fontlist-pef)
+	set_tests_properties(cfm_fontlist_pef PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
 	# windows and dialogs in storage of an InterfaceLib program (PEF)
 	add_test(NAME cfm_winrecord_pef COMMAND /bin/bash ${CMAKE_SOURCE_DIR}/tests/ppc-cfm/check_winrecord_pef.sh
 		$<TARGET_FILE:make_pef_cfm_fixture> ${CMAKE_CURRENT_BINARY_DIR}/winrecord-pef)
@@ -203,6 +207,10 @@ if (DARLING_PPC)
 	add_test(NAME classic_menusize1_run COMMAND sh ${CMAKE_SOURCE_DIR}/tests/m68k-classic/run-fixture.sh
 		menusize1 ${CMAKE_CURRENT_BINARY_DIR}/m68k/menusize1)
 	set_tests_properties(classic_menusize1_run PROPERTIES TIMEOUT 240 SKIP_RETURN_CODE 77)
+	# The same for a 68k program
+	add_test(NAME classic_fontlist1_run COMMAND sh ${CMAKE_SOURCE_DIR}/tests/m68k-classic/run-fixture.sh
+		fontlist1 ${CMAKE_CURRENT_BINARY_DIR}/m68k/fontlist1)
+	set_tests_properties(classic_fontlist1_run PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 	# The standard menu definition, 'MDEF' 0, called by a program
 	add_test(NAME classic_mdefstd1_run COMMAND sh ${CMAKE_SOURCE_DIR}/tests/m68k-classic/run-fixture.sh
 		mdefstd1 ${CMAKE_CURRENT_BINARY_DIR}/m68k/mdefstd1)
@@ -256,6 +264,19 @@ if (DARLING_PPC AND TARGET CoreServices_ppc)
 	add_dependencies(resource_manager_mem_error_ppc_build resource_manager_mem_error_ppc)
 	add_test(NAME resource_manager_mem_error_ppc COMMAND ${DARLING_TEST_RUNNER} "$<TARGET_PROPERTY:resource_manager_mem_error_ppc,PPC_FILE>")
 	set_tests_properties(resource_manager_mem_error_ppc PROPERTIES TIMEOUT 240)
+endif()
+
+# xtrace: the system calls of a program of each architecture
+darling_guest_test(xtrace_calls ARCHS x86_64 i386)
+if (DARLING_PPC AND TARGET xtrace_ppc)
+	darling_ppc_executable(xtrace_calls
+		SOURCES xtrace_calls.c
+		START_FILE crt1.10.5
+		LIBRARIES system)
+	add_custom_target(xtrace_calls_ppc_build ALL)
+	add_dependencies(xtrace_calls_ppc_build xtrace_calls_ppc)
+	add_test(NAME xtrace_calls_ppc COMMAND ${DARLING_TEST_RUNNER} "$<TARGET_PROPERTY:xtrace_calls_ppc,PPC_FILE>")
+	set_tests_properties(xtrace_calls_ppc PROPERTIES TIMEOUT 240)
 endif()
 
 # HIServices: the element at a point of the screen, in the application that has the frontmost window there
@@ -445,6 +466,11 @@ endif()
 
 # QuickDraw: a row length the program stores in the pixel map of an offscreen world
 darling_guest_test(qd_gworld_row_bytes ARCHS i386 LIBRARIES Carbon)
+# The Font Manager of a classic program: documented family numbers, the standard families, a limited list of fonts
+darling_guest_test(qd_classic_font_families ARCHS i386 LIBRARIES Carbon)
+if (TARGET qd_classic_font_families_i386)
+	target_compile_options(qd_classic_font_families_i386 PRIVATE -fpascal-strings)
+endif()
 darling_guest_test(qd_text_synthetic_bold ARCHS i386 ppc LIBRARIES Carbon)
 darling_guest_test(qd_gworld_depth_zero_origin ARCHS i386 ppc LIBRARIES ApplicationServices)
 darling_guest_test(qd_default_palette_port ARCHS i386 ppc LIBRARIES Carbon)
@@ -684,6 +710,13 @@ darling_guest_test(carbon_menu_item_color_icons DISPLAY ARCHS i386 LIBRARIES Car
 if (TARGET carbon_menu_item_color_icons_i386)
 	target_link_options(carbon_menu_item_color_icons_i386 PRIVATE -Wl,-sdk_version,10.5)
 	target_compile_options(carbon_menu_item_color_icons_i386 PRIVATE -fpascal-strings)
+endif()
+# HIToolbox: a menu that is too tall for the screen scrolls
+darling_guest_test(classic_screen_menu_scrolling DISPLAY ARCHS i386 LIBRARIES Carbon)
+if (TARGET classic_screen_menu_scrolling_i386)
+	target_compile_options(classic_screen_menu_scrolling_i386 PRIVATE -fpascal-strings)
+	# the screen has a base address for a program linked against an SDK before 10.6
+	target_link_options(classic_screen_menu_scrolling_i386 PRIVATE -Wl,-sdk_version,10.5)
 endif()
 # HIToolbox: a menu that a definition procedure of the application draws hides what is under it
 darling_guest_test(classic_screen_menu_definition_pixels DISPLAY ARCHS i386 LIBRARIES Carbon)
@@ -1434,6 +1467,7 @@ foreach (entry IN ITEMS
 		"quartzcore_layer_threads|cocotron/tests/quartzcore-layer-threads.m|Foundation,CoreGraphics,OpenGL,QuartzCore|DISPLAY"
 		"quartzcore_metal_layer_busy_main_thread|cocotron/tests/quartzcore-metal-layer-busy-main-thread.m|AppKit,CoreGraphics,Metal,QuartzCore|DISPLAY"
 		"quartzcore_metal_layer_no_window|cocotron/tests/quartzcore-metal-layer-no-window.m|AppKit,CoreGraphics,Metal,QuartzCore|DISPLAY"
+		"quartzcore_surface_scheduled_metal_write|cocotron/tests/quartzcore-surface-scheduled-metal-write.m|AppKit,CoreGraphics,IOSurface,Metal,QuartzCore|DISPLAY"
 		"quartzcore_metal_layer_plane_flipped|cocotron/tests/quartzcore-metal-layer-plane-flipped.m|AppKit,CoreGraphics,Metal,QuartzCore|DISPLAY"
 		"quartzcore_named_key_paths|cocotron/tests/quartzcore-named-key-paths.m|CoreGraphics,QuartzCore|"
 		"quartzcore_opengl_layer_flipped|cocotron/tests/quartzcore-opengl-layer-flipped.m|AppKit,CoreGraphics,OpenGL,QuartzCore|DISPLAY"
@@ -1956,6 +1990,22 @@ foreach (arch IN ITEMS x86_64 i386)
 		ENVIRONMENT "DARLING=${darling_launcher};PYTHONUNBUFFERED=1;QT_LOGGING_RULES=kwin_scripting.debug=true;QT_FORCE_STDERR_LOGGING=1;KWIN_FAKE_INPUT_XML=${KWIN_FAKE_INPUT_XML}")
 endforeach()
 
+# AppKit: a menu that an application draws itself is where the compositor put its window. The test runs its own sway.
+foreach (arch IN ITEMS x86_64 i386)
+	if (NOT "${arch}" IN_LIST DARLING_ARCHS)
+		continue()
+	endif()
+	set(target appkit_wayland_popup_panel_${arch})
+	set(dir ${CMAKE_SOURCE_DIR}/src/external/cocotron/tests/wayland-placed-windows)
+	add_darling_executable(${target} ARCHS ${arch} SOURCES ${dir}/appkit.m)
+	target_link_libraries(${target} system objc Foundation AppKit)
+	add_test(NAME ${target} COMMAND sh -c
+		"command -v sway && command -v swaymsg && command -v grim && command -v wayland-scanner || exit 77; exec python3 \"$@\""
+		sh ${dir}/popup-panel.py $<TARGET_FILE:${target}> sway)
+	set_tests_properties(${target} PROPERTIES TIMEOUT 240 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE
+		ENVIRONMENT "DARLING=${darling_launcher};PYTHONUNBUFFERED=1")
+endforeach()
+
 # libdispatch: data objects are destroyed with their last reference, dispatch's or Objective-C's
 darling_guest_test(libdispatch_data_release LIBRARIES CoreFoundation)
 # libdispatch: global and created queues run their work with the class that was asked for
@@ -2162,6 +2212,41 @@ darling_guest_test(tiff_message_handlers ARCHS x86_64 arm64)
 
 # what follows the tag of TIFFSetField and TIFFGetField, and a directory printed to a FILE
 darling_guest_test(tiff_fields ARCHS x86_64 arm64)
+
+# a program's FILE passed to functions of the host's libraries, which are declared by the host's headers
+set(host_library_headers TRUE)
+foreach (header jpeglib.h png.h tiffio.h X11/Xcursor/Xcursor.h)
+	string(MAKE_C_IDENTIFIER "HOST_HEADER_${header}" variable)
+	find_path(${variable} ${header})
+	mark_as_advanced(${variable})
+	if (NOT ${variable})
+		set(host_library_headers FALSE)
+	endif()
+endforeach()
+if (COMPONENT_gui AND host_library_headers)
+	darling_guest_test(host_library_files ARCHS x86_64 i386 arm64)
+	set(host_header_options "SHELL:-idirafter /usr/include")
+	if (CMAKE_LIBRARY_ARCHITECTURE)
+		list(APPEND host_header_options "SHELL:-idirafter /usr/include/${CMAKE_LIBRARY_ARCHITECTURE}")
+	endif()
+	foreach (arch x86_64 i386 arm64)
+		if (TARGET host_library_files_${arch})
+			target_compile_options(host_library_files_${arch} PRIVATE ${host_header_options})
+		endif()
+	endforeach()
+	if (DARLING_PPC)
+		list(TRANSFORM host_header_options REPLACE "^SHELL:-idirafter " "-idirafter;")
+		darling_ppc_executable(host_library_files
+			SOURCES host_library_files.c
+			COMPILE_OPTIONS ${host_header_options}
+			START_FILE crt1.10.5
+			LIBRARIES system)
+		add_custom_target(host_library_files_ppc_build ALL)
+		add_dependencies(host_library_files_ppc_build host_library_files_ppc)
+		add_test(NAME host_library_files_ppc COMMAND ${DARLING_TEST_RUNNER} "$<TARGET_PROPERTY:host_library_files_ppc,PPC_FILE>")
+		set_tests_properties(host_library_files_ppc PROPERTIES TIMEOUT 240)
+	endif()
+endif()
 
 # proc_info: the listed threads can be asked about
 darling_guest_test(proc_list_threads ARCHS x86_64 i386 arm64)
@@ -3423,6 +3508,8 @@ if (TARGET Finder)
 			"${folder_view_sources}/FinderListViewController.m"
 			"${folder_view_sources}/FinderTypeSelect.m"
 			"${folder_view_sources}/FinderOperationQueue.m"
+			"${folder_view_sources}/FinderPathBar.m"
+			"${folder_view_sources}/FinderPathname.m"
 			"${folder_view_sources}/FinderSidebarController.m"
 			"${folder_view_sources}/FinderWindowController.m")
 	endif()
@@ -3491,6 +3578,32 @@ if (TARGET Lookup AND DARLING_ARCHS_64BIT)
 		target_link_libraries(${target} system objc Foundation AppKit Lookup)
 		add_test(NAME ${target} COMMAND ${DARLING_TEST_RUNNER} $<TARGET_FILE:${target}>)
 		set_tests_properties(${target} PROPERTIES TIMEOUT 60)
+	endforeach()
+endif()
+
+if (TARGET LocalAuthentication)
+	darling_guest_test(localauthentication_context LIBRARIES LocalAuthentication Security)
+endif()
+
+# LocalAuthentication with stand-ins for the host's fprintd and polkit, in prefixes of its own. The cases that wait
+# minutes for a limit run once.
+if (TARGET LocalAuthentication AND TARGET darling-authentication-agent)
+	set(quick "")
+	foreach (arch IN ITEMS x86_64 i386)
+		if (NOT "${arch}" IN_LIST DARLING_ARCHS)
+			continue()
+		endif()
+		set(target localauthentication_host_${arch})
+		add_darling_executable(${target} ARCHS ${arch} SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/localauthentication_host.m)
+		target_link_libraries(${target} system objc Foundation LocalAuthentication)
+		if (NOT TARGET localauthentication_window)
+			add_darling_executable(localauthentication_window ARCHS ${arch} SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/localauthentication_window.m)
+			target_link_libraries(localauthentication_window system objc Foundation ApplicationServices)
+		endif()
+		add_test(NAME ${target} COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/localauthentication-host.py ${quick}
+			$<TARGET_FILE:${target}> $<TARGET_FILE:localauthentication_window>)
+		set_tests_properties(${target} PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+		set(quick --quick)
 	endforeach()
 endif()
 
@@ -6041,6 +6154,25 @@ foreach (arch IN ITEMS x86_64 i386)
 		PROPERTIES TIMEOUT 240 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 endforeach()
 
+# The application stays active when its last window goes, with another application's window to take the focus
+foreach (arch IN ITEMS x86_64 i386)
+	set(source "${CMAKE_SOURCE_DIR}/src/external/cocotron/tests/appkit-application-close-keeps-active.m")
+	if (NOT "${arch}" IN_LIST DARLING_ARCHS OR NOT EXISTS "${source}")
+		continue()
+	endif()
+	set(target cocotron_appkit_application_close_keeps_active_${arch})
+	add_darling_executable(${target} ARCHS ${arch} SOURCES "${source}")
+	target_compile_options(${target} PRIVATE -fobjc-arc)
+	target_link_libraries(${target} system objc Foundation AppKit)
+	add_test(NAME cocotron_appkit_application_close_keeps_active_x11_${arch} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/with-x11.sh
+		${DARLING_TEST_RUNNER} $<TARGET_FILE:${target}>)
+	add_test(NAME cocotron_appkit_application_close_keeps_active_wayland_${arch} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/with-wayland.sh
+		sh -c "command -v wtype >/dev/null && [ -n \"$SWAYSOCK\" ] || exit 77; exec \"$@\"" sh
+		sh "${CMAKE_SOURCE_DIR}/src/external/cocotron/tests/appkit-application-close-keeps-active-wayland.sh" ${DARLING_TEST_RUNNER} $<TARGET_FILE:${target}>)
+	set_tests_properties(cocotron_appkit_application_close_keeps_active_x11_${arch} cocotron_appkit_application_close_keeps_active_wayland_${arch}
+		PROPERTIES TIMEOUT 240 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+endforeach()
+
 # coreaudiod, asked over Mach like a simulator runtime asks it; it plays silence
 foreach (arch IN ITEMS x86_64 i386)
 	if (NOT "${arch}" IN_LIST DARLING_ARCHS OR NOT EXISTS "${CMAKE_SOURCE_DIR}/tests/coreaudio/test_coreaudiod.c")
@@ -7120,6 +7252,37 @@ darling_guest_test(coremedia_h264_parameter_sets LIBRARIES CoreMedia CoreFoundat
 darling_guest_test(videotoolbox_compression_sizes LIBRARIES VideoToolbox CoreMedia CoreVideo CoreFoundation)
 darling_guest_test(videotoolbox_requested_sizes LIBRARIES VideoToolbox CoreMedia CoreVideo CoreFoundation)
 darling_guest_test(videotoolbox_encode_after_complete LIBRARIES VideoToolbox CoreMedia CoreVideo CoreFoundation)
+
+# AVFoundation and AVKit playback of a movie (the sources are in tests/)
+foreach (entry IN ITEMS
+		"avplayer-buffering-boundary-queue|AVFoundation,CoreMedia,CoreGraphics"
+		"avplayer-http-playback|AVFoundation,CoreMedia,CoreGraphics"
+		"avkit-player-view|AppKit,AVKit,AVFoundation,QuartzCore,CoreGraphics")
+	string(REPLACE "|" ";" entry "${entry}")
+	list(GET entry 0 source)
+	list(GET entry 1 frameworks)
+	string(REPLACE "," ";" frameworks "${frameworks}")
+	string(REPLACE "-" "_" name "${source}")
+	if (NOT EXISTS "${CMAKE_SOURCE_DIR}/tests/${source}.m")
+		continue()
+	endif()
+	foreach (arch IN ITEMS x86_64 i386)
+		if (NOT "${arch}" IN_LIST DARLING_ARCHS)
+			continue()
+		endif()
+		add_darling_executable(${name}_${arch} ARCHS ${arch} SOURCES "${CMAKE_SOURCE_DIR}/tests/${source}.m")
+		target_link_libraries(${name}_${arch} system objc Foundation ${frameworks})
+		# AVFoundation re-exports AVFAudio, which the linker has to find in the build tree
+		if (TARGET AVFAudio)
+			set_property(TARGET ${name}_${arch} APPEND_STRING PROPERTY LINK_FLAGS
+				" -Wl,-dylib_file,/System/Library/Frameworks/AVFAudio.framework/Versions/A/AVFAudio:${CMAKE_BINARY_DIR}/src/frameworks/AVFAudio/AVFAudio")
+			add_dependencies(${name}_${arch} AVFAudio)
+		endif()
+		add_test(NAME ${name}_${arch} COMMAND ${DARLING_TEST_RUNNER} $<TARGET_FILE:${name}_${arch}>
+			"/Volumes/SystemRoot${CMAKE_SOURCE_DIR}/tests/avplayer-fixtures/redblue-h264.mp4")
+		set_tests_properties(${name}_${arch} PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+	endforeach()
+endforeach()
 
 # UIFoundation: the width of a wrapped line (the source is in tests/)
 foreach (arch IN ITEMS x86_64 i386)
