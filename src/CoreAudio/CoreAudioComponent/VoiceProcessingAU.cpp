@@ -56,6 +56,7 @@ bool VoiceProcessingAU::prepareProcessing(const CAStreamBasicDescription* playba
 	if (!recording)
 		return false;
 
+	m_secondsPerTick = 1.0 / AudioGetHostClockFrequency();
 	const VoiceProcessor::Format microphone = { recording->mSampleRate, recording->mChannelsPerFrame };
 	try
 	{
@@ -71,22 +72,28 @@ bool VoiceProcessingAU::prepareProcessing(const CAStreamBasicDescription* playba
 }
 
 // Host time in seconds; not a number if the device doesn't tell it
-static double hostSeconds(const AudioTimeStamp& time)
+double VoiceProcessingAU::hostSeconds(const AudioTimeStamp& time) const
 {
-	return (time.mFlags & kAudioTimeStampHostTimeValid) ? AudioConvertHostTimeToNanos(time.mHostTime) / 1e9
+	return (time.mFlags & kAudioTimeStampHostTimeValid) ? double(time.mHostTime) * m_secondsPerTick
+		: std::numeric_limits<double>::quiet_NaN();
+}
+
+static double sampleTime(const AudioTimeStamp& time)
+{
+	return (time.mFlags & kAudioTimeStampSampleTimeValid) ? time.mSampleTime
 		: std::numeric_limits<double>::quiet_NaN();
 }
 
 void VoiceProcessingAU::soundPlayed(const Float32* samples, UInt32 frames, const AudioTimeStamp& time)
 {
-	m_processor->playback(samples, frames, hostSeconds(time));
+	m_processor->playback(samples, frames, hostSeconds(time), sampleTime(time));
 }
 
 UInt32 VoiceProcessingAU::processRecording(Float32* samples, UInt32 frames, const AudioTimeStamp& time)
 {
 	m_processor->setBypass(m_bypass);
 	m_processor->setAutomaticGain(m_automaticGain);
-	m_processor->capture(samples, frames, hostSeconds(time));
+	m_processor->capture(samples, frames, hostSeconds(time), sampleTime(time));
 	return UInt32(m_processor->latencyFrames());
 }
 

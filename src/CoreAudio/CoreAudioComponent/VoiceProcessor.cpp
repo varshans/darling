@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 
@@ -35,8 +36,10 @@ constexpr double latencySeconds = 0.035;
 constexpr unsigned maxLatency = maxDeviceRate / 1000 * 35;
 // GUESS: A 240 ms echo filter leaves room for the early start and a 200 ms room path.
 constexpr unsigned tailBlocks = 24;
-// GUESS: The filter starts this much before the time stamps say the echo can come, as they are not exact.
+// Lead the microphone even if the device's estimate of the speaker time is late.
 constexpr double earlyEcho = 0.003;
+constexpr double clockSlew = 0.0005;
+constexpr double tailSeconds = double(tailBlocks) / blocksPerSecond;
 // GUESS: Voice quality resampling leaves space for both filter delays in the latency budget.
 constexpr int resamplerQuality = SPEEX_RESAMPLER_QUALITY_VOIP;
 // GUESS: A 5 ms smooth cross-fade keeps control changes from stepping the output.
@@ -161,65 +164,118 @@ struct MicrophoneChannel
 	}
 };
 
-// The time of each frame of a stream, from the host times of its buffers. The frames themselves come at a steady rate, so
-// the echo's path only looks steady if single wrong time stamps don't move them.
+// Keep frame continuity independent of corrections to a host clock estimate.
 class SampleClock
 {
 public:
-	// Returns true if the stream was interrupted: position is the first frame after the gap.
-	bool observe(double stamp, double position)
+	struct Update
 	{
-		// GUESS: A missing host time leaves the current sample clock running.
-		if (!isFinite(stamp))
-			return false;
-		// GUESS: 12 ms distinguishes a restart from the difference between two jittered calls.
-		const bool gap = started && magnitude(stamp - lastStamp - (position - lastPosition)) > 0.012;
-		if (!started || gap)
-		{
-			*this = {};
-			started = true;
-			firstPosition = position;
-			anchor = position;
-			anchorTime = stamp;
-		}
-		lastPosition = position;
-		lastStamp = stamp;
+		double gap = 0.0;
+		bool restart = false;
+		bool recheck = false;
+	};
 
-		const double elapsed = std::min(position - anchor, 1.0);
-		offsets[next++ % offsets.size()] = stamp - position;
-		valid = std::min<unsigned>(valid + 1, offsets.size());
-		const double expected = at(position);
-		const double jump = position + medianOffset(65) - expected;
-		anchor = position;
-		anchorTime = expected;
-		// GUESS: More than 4 ms is a time stamp that was corrected for good. Less is the clocks drifting apart or noise:
-		// the rate follows it slowly, critically damped. In the first half second the time is still being found.
-		if (magnitude(jump) > (position - firstPosition < 0.5 ? 0.0002 : 0.004))
+	Update observe(double stamp, double position, double sample, double rate)
+	{
+		const double elapsed = position - lastPosition;
+		const double hostGap = started && isFinite(stamp) && isFinite(lastStamp)
+			? stamp - lastStamp - elapsed : 0.0;
+		double gap = 0.0;
+		if (started && isFinite(sample) && isFinite(lastSample))
+			gap = (sample - lastSample) / rate - elapsed;
+		else if (magnitude(hostGap) > tailSeconds || (clean >= 4 && magnitude(hostGap) > 0.012))
+			gap = hostGap;
+
+		if (magnitude(gap) < 0.5 / rate)
+			gap = 0.0;
+		const bool restart = magnitude(gap) >= tailSeconds;
+		if (gap != 0.0)
 		{
-			anchorTime += jump;
-			// The offsets from before it would pull back.
-			if (magnitude(jump) > 0.004)
-				valid = std::min(valid, 33u);
-			scale = 1.0 + drift;
+			valid = 0;
+		}
+		if ((!started || restart) && isFinite(stamp))
+		{
+			anchorTime = stamp;
+			firstPosition = position;
+			drift = 0.0;
+			scale = 1.0;
+			valid = 0;
+			clean = 0;
+			noisy = false;
+			stableRate = 0.0;
+			stableTime = 0.0;
+			started = true;
 		}
 		else
+			anchorTime = at(position) + gap;
+		anchor = position;
+
+		if (started && isFinite(stamp) && !restart)
 		{
-			const double error = position + medianOffset(offsets.size()) - expected;
-			drift = std::clamp(drift + error * elapsed / (4 * settling * settling), -0.0005, 0.0005);
-			scale = 1.0 + std::clamp(drift + error / settling, -0.0005, 0.0005);
+			const double error = stamp - anchorTime;
+			const double rateError = elapsed > 0.0 && isFinite(lastStamp)
+				? (stamp - lastStamp - gap - elapsed) / elapsed : 0.0;
+			clean = magnitude(rateError) <= 0.00055 ? std::min(clean + 1, 8u) : 0;
+			const bool starting = position - firstPosition < 0.5;
+			if (isFinite(sample) && isFinite(lastSample))
+			{
+				// A frame clock does not change phase when a latency estimate changes.
+				if (!isFinite(lastStamp) || magnitude(rateError) > 0.00055
+					|| magnitude(rateError - stableRate) > 0.000035)
+				{
+					stableRate = rateError;
+					stableTime = 0.0;
+				}
+				else
+					stableTime += elapsed;
+				if (stableTime > 0.18)
+					drift += (rateError - drift) * std::min(1.0, elapsed / 0.25);
+				scale = 1.0 + drift;
+				noisy |= magnitude(error) > 0.016;
+				if (starting && clean < 4 && !noisy)
+				{
+					offsets[next++ % offsets.size()] = stamp - position;
+					valid = std::min<unsigned>(valid + 1, offsets.size());
+					const double recent = position + medianOffset(65) - anchorTime;
+					if (magnitude(recent) > 0.0002)
+						anchorTime += recent;
+				}
+			}
+			else if (clean >= 4)
+			{
+				drift += (rateError - drift) * std::min(1.0, elapsed / 0.15);
+				// Changes in the host offset alone carry no information about the sample rate.
+				scale = 1.0 + drift + (magnitude(error) < 0.002
+					? std::clamp(error / 2.0, -0.00025, 0.00025) : 0.0);
+			}
+			else
+			{
+				offsets[next++ % offsets.size()] = stamp - position;
+				valid = std::min<unsigned>(valid + 1, offsets.size());
+				noisy |= magnitude(error) > 0.016;
+				if (!noisy)
+				{
+					const double recent = position + medianOffset(65) - anchorTime;
+					if (starting && magnitude(recent) > 0.0002)
+						anchorTime += recent;
+					const double phase = position + medianOffset(valid) - anchorTime;
+					drift = std::clamp(drift + phase * elapsed / 400.0, -clockSlew, clockSlew);
+					scale = 1.0 + std::clamp(drift + phase / 10.0, -clockSlew, clockSlew);
+				}
+			}
 		}
-		return gap;
+
+		lastPosition = position;
+		lastSample = sample;
+		lastStamp = stamp;
+		return {gap, restart, magnitude(hostGap - gap) > 0.012};
 	}
 
-	double at(double position) const
-	{
-		return anchorTime + interval(position - anchor);
-	}
-
+	double at(double position) const { return anchorTime + (position - anchor) * scale; }
 	double interval(double nominal) const { return nominal * scale; }
+	bool uncertain() const { return noisy; }
 
 private:
-	// Of the time minus the position in the last buffers, count at most
 	double medianOffset(unsigned count) const
 	{
 		count = std::min(count, valid);
@@ -230,33 +286,36 @@ private:
 		return sorted[count / 2];
 	}
 
-	// GUESS: seconds
-	static constexpr double settling = 10.0;
-
 	bool started = false;
-	double scale = 1.0;
-	double drift = 0.0;
-	double firstPosition = 0.0;
-	double lastPosition = 0.0;
-	double lastStamp = 0.0;
-	double anchor = 0.0;
-	double anchorTime = 0.0;
+	unsigned clean = 0;
 	unsigned next = 0;
 	unsigned valid = 0;
-	// Time minus position of the last buffers
+	bool noisy = false;
 	std::array<double, 257> offsets{};
+	double scale = 1.0;
+	double drift = 0.0;
+	double stableRate = 0.0;
+	double stableTime = 0.0;
+	double firstPosition = 0.0;
+	double lastPosition = 0.0;
+	double lastSample = std::numeric_limits<double>::quiet_NaN();
+	double lastStamp = std::numeric_limits<double>::quiet_NaN();
+	double anchor = 0.0;
+	double anchorTime = 0.0;
 };
 
 struct ReferenceSample
 {
 	double time;
 	float value;
+	bool restart;
+	bool recheck;
 };
 
 class ReferenceQueue
 {
 public:
-	void push(const float* block, unsigned count, double time, double step)
+	bool push(const float* block, unsigned count, double time, double step, bool restart, bool recheck)
 	{
 		const unsigned end = written.load(std::memory_order_relaxed);
 		// Acquire before reusing a slot the consumer has finished copying.
@@ -264,9 +323,10 @@ public:
 		// GUESS: Drop new reference on overflow so the consumer owns unread slots.
 		const unsigned accepted = std::min(count, free);
 		for (unsigned i = 0; i < accepted; ++i)
-			slots[(end + i) % referenceCapacity] = {time + i * step, block[i]};
+			slots[(end + i) % referenceCapacity] = {time + i * step, block[i], restart && i == 0, recheck && i == 0};
 		// Publish only after the referenced sample and its time have both been stored.
 		written.store(end + accepted, std::memory_order_release);
+		return accepted != 0;
 	}
 
 	template<class Consume>
@@ -293,20 +353,75 @@ class ReferenceHistory
 public:
 	void append(ReferenceSample sample)
 	{
-		if (first != end && sample.time <= at(end - 1).time)
-			first = end;
+		recheck |= sample.recheck;
+		if (first != end)
+		{
+			const double distance = sample.time - at(end - 1).time;
+			if (sample.restart && distance <= 0.0)
+				first = end;
+			else if (distance <= 0.0)
+				return;
+			sample.restart |= distance > tailSeconds;
+			recheck |= distance > 0.012 || sample.restart;
+		}
+		if (sample.restart)
+			restartAt = sample.time;
 		if (end - first == referenceCapacity)
 			++first;
 		slots[end++ % referenceCapacity] = sample;
 	}
 
+	bool takeRestart()
+	{
+		const bool restart = crossedRestart;
+		crossedRestart = false;
+		return restart;
+	}
+
+	bool takeRecheck()
+	{
+		const bool needed = recheck;
+		recheck = false;
+		return needed;
+	}
+
 	float sample(double time, double period)
 	{
-		while (end - first >= 3 && at(first + 2).time <= time)
-			++first;
+		if (time >= restartAt)
+		{
+			crossedRestart = true;
+			restartAt = std::numeric_limits<double>::max();
+		}
+		return sampleAt(time, period, cursor);
+	}
+
+	float probe(double time, double period, unsigned& position) const
+	{
+		return sampleAt(time, period, position);
+	}
+
+private:
+	float sampleAt(double time, double period, unsigned& cursor) const
+	{
 		if (first == end || at(first).time > time)
 			return 0.0f;
-		const unsigned left = first + (end - first >= 2 && at(first + 1).time <= time);
+		if (cursor - first >= end - first || at(cursor).time > time)
+		{
+			// A capture overlap can revisit reference that is still in the ring.
+			unsigned low = 0, high = end - first;
+			while (high - low > 1)
+			{
+				const unsigned middle = low + (high - low) / 2;
+				if (at(first + middle).time <= time)
+					low = middle;
+				else
+					high = middle;
+			}
+			cursor = first + low;
+		}
+		while (end - cursor > 1 && at(cursor + 1).time <= time)
+			++cursor;
+		const unsigned left = cursor;
 		const auto a = at(left);
 		if (end - left < 2)
 			return (time - a.time < period * 0.01) ? a.value : 0.0f;
@@ -328,12 +443,15 @@ public:
 		return a.value + t * (m0 + t * ((3.0f * d - 2.0f * m0 - m1) + t * (m0 + m1 - 2.0f * d)));
 	}
 
-private:
 	const ReferenceSample& at(unsigned index) const { return slots[index % referenceCapacity]; }
 
 	std::array<ReferenceSample, referenceCapacity> slots{};
 	unsigned first = 0;
 	unsigned end = 0;
+	unsigned cursor = 0;
+	bool crossedRestart = false;
+	bool recheck = false;
+	double restartAt = std::numeric_limits<double>::max();
 };
 
 float advanceMix(float current, bool enabled, float step)
@@ -358,6 +476,13 @@ float mix(float a, float b, float amount)
 
 struct VoiceProcessor::State
 {
+	struct CaptureFrame
+	{
+		double time = 0.0;
+		int gap = 0;
+		bool restart = false;
+	};
+
 	const Format microphone;
 	const Format speaker;
 	const unsigned micRate;
@@ -382,6 +507,8 @@ struct VoiceProcessor::State
 	uint64_t speakerFrames = 0;
 	uint64_t referenceFrames = 0;
 	double speakerSegment = 0.0;
+	bool speakerRestart = false;
+	bool speakerRecheck = false;
 
 	ReferenceHistory history;
 	SampleClock micClock;
@@ -395,6 +522,41 @@ struct VoiceProcessor::State
 	std::array<float, maxLatency * maxChannels> dry{};
 	std::array<float, wetCapacity * 2 * maxChannels> wet{};
 	std::array<spx_int16_t, maxBlock> far{};
+	std::array<CaptureFrame, maxBlock> nearTime{};
+	std::array<CaptureFrame, maxBlock> incomingTime{};
+	bool realign = false;
+	int pendingGap = 0;
+	bool pendingRestart = false;
+	uint64_t nextNear = 0;
+	uint64_t lastGap = std::numeric_limits<uint64_t>::max();
+	int gapFrames = 0;
+	std::array<std::array<spx_int16_t, 2 * maxBlock>, maxChannels> cancelled{};
+	unsigned recheckBlocks = 0;
+	uint64_t protectThroughWet = 0;
+	double referenceLead = earlyEcho;
+	double leadTime = 0.0;
+	double leadRate = 0.0;
+	double workingLag = std::numeric_limits<double>::quiet_NaN();
+	double pendingShift = 0.0;
+	double pendingShiftTime = 0.0;
+	struct Match
+	{
+		double time = 0.0;
+		double offset = 0.0;
+	};
+	std::array<Match, 10> matches{};
+	unsigned matchNext = 0;
+	unsigned matchCount = 0;
+	unsigned probeCountdown = 0;
+	unsigned probeNext = 0;
+	static constexpr unsigned probeStride = 4;
+	static constexpr unsigned probeBlocks = 4;
+	struct Probe
+	{
+		double time = 0.0;
+		std::array<float, maxBlock / probeStride> samples{};
+	};
+	std::array<Probe, probeBlocks> probes{};
 	// The block that is processed next, and the one after it that is being filled
 	std::array<std::array<spx_int16_t, maxBlock>, maxChannels> near{};
 	std::array<std::array<spx_int16_t, maxBlock>, maxChannels> incoming{};
@@ -419,11 +581,14 @@ struct VoiceProcessor::State
 			microphones[channel].initialize(processingRate, block);
 	}
 
-	void playback(const float* samples, size_t frames, double stamp)
+	void playback(const float* samples, size_t frames, double stamp, double sampleTime)
 	{
 		const double position = speakerFrames / speaker.sampleRate;
-		if (speakerClock.observe(stamp, position))
+		const auto update = speakerClock.observe(stamp, position, sampleTime, speaker.sampleRate);
+		speakerRecheck |= update.recheck || update.gap != 0.0;
+		if (update.gap != 0.0)
 		{
+			speakerRestart |= update.restart;
 			speakerSegment = position;
 			referenceFrames = 0;
 			if (fromSpeaker)
@@ -448,34 +613,287 @@ struct VoiceProcessor::State
 			const unsigned produced = convert(fromSpeaker, 1, mono.data(), count, converted.data(), maxConverted);
 			const double first = speakerSegment + referenceFrames * sampleStep
 				- inputDelay(fromSpeaker) / speaker.sampleRate;
-			reference.push(converted.data(), produced, speakerClock.at(first), step);
+			if (reference.push(converted.data(), produced, speakerClock.at(first), step, speakerRestart, speakerRecheck))
+			{
+				speakerRestart = false;
+				speakerRecheck = false;
+			}
 			referenceFrames += produced;
 			offset += count;
 		}
 		speakerFrames += frames;
 	}
 
-	// Processes the block before the one that has just been filled. By now the speaker has been given what it plays then.
-	void processBlock(double step, double delay)
+	double leadAt(double time) const
 	{
-		for (unsigned i = 0; i < block; ++i)
-			far[i] = pcm(history.sample(micClock.at((processedFrames - 2 * block + i) * step - delay), 1.0 / processingRate));
+		return referenceLead + (time - leadTime) * leadRate;
+	}
 
+	// Search an older microphone block, so there is time for late playback callbacks.
+	void align()
+	{
+		auto& probe = probes[probeNext];
+		if (history.takeRecheck())
+			recheckBlocks = 2 * blocksPerSecond;
+		const bool noisy = micClock.uncertain();
+		const bool uncertain = recheckBlocks != 0 || noisy;
+		if (recheckBlocks != 0)
+			--recheckBlocks;
+		if (probeCountdown == 0 && probe.time != 0.0)
+		{
+			probeCountdown = 12;
+			if (probeMatch(probe, uncertain, noisy))
+				recheckBlocks = 0;
+		}
+		if (probeCountdown != 0)
+			--probeCountdown;
+		probe.time = nearTime[0].time;
+		for (unsigned i = 0; i < block / probeStride; ++i)
+			probe.samples[i] = near[0][i * probeStride] / pcmScale;
+		probeNext = (probeNext + 1) % probes.size();
+	}
+
+	bool probeMatch(const Probe& probe, bool uncertain, bool noisy)
+	{
+		const unsigned size = block / probeStride;
+		const double period = 1.0 / processingRate;
+		const double step = probeStride * period;
+		// A clock error can place the echo on either side of the guessed playback time.
+		const unsigned radius = processingRate * 9 / (100 * probeStride);
+		const unsigned count = 2 * radius + size;
+		double energy = 0.0;
+		for (unsigned i = 0; i < size; ++i)
+			energy += probe.samples[i] * probe.samples[i];
+		if (energy <= 4e-6 * size)
+			return false;
+
+		std::array<float, maxBlock / probeStride + 2 * (16000 * 9 / (100 * probeStride))> signal;
+		unsigned cursor = 0;
+		const double start = probe.time - radius * step;
+		for (unsigned i = 0; i < count; ++i)
+			signal[i] = history.probe(start + i * step, period, cursor);
+		const auto score = [&](unsigned offset) {
+			double cross = 0.0, power = 0.0;
+			for (unsigned i = 0; i < size; ++i)
+			{
+				const float value = signal[offset + i];
+				cross += value * probe.samples[i];
+				power += value * value;
+			}
+			return power > 1e-6 * size ? cross * cross / (power * energy) : 0.0;
+		};
+
+		double best = 0.0;
+		unsigned match = 0;
+		for (unsigned i = 0; i <= count - size; ++i)
+		{
+			const double value = score(i);
+			if (value > best)
+			{
+				best = value;
+				match = i;
+			}
+		}
+		if (best <= 0.40 || match == 0 || match == 2 * radius)
+			return false;
+
+		double offset = (int(match) - int(radius)) * step;
+		{
+			// Check between the coarse points before deciding whether the match is reliable.
+			const double coarse = offset;
+			for (int i = -4; i <= 4; ++i)
+			{
+				const double candidate = coarse + i * (period / 2);
+				double cross = 0.0, power = 0.0;
+				for (unsigned j = 0; j < size; ++j)
+				{
+					const float value = history.probe(probe.time + candidate + j * step, period, cursor);
+					cross += value * probe.samples[j];
+					power += value * value;
+				}
+				const double value = power > 1e-6 * size ? cross * cross / (power * energy) : 0.0;
+				if (value > best)
+				{
+					best = value;
+					offset = candidate;
+				}
+			}
+		}
+		if (best <= 0.81)
+			return false;
+		const double lag = leadAt(probe.time) - offset;
+		const double now = nearTime[0].time;
+		const bool outside = lag < 0.001 || (uncertain && lag > 0.008);
+		if (!isFinite(workingLag))
+			workingLag = outside ? earlyEcho : lag;
+
+		const double shift = workingLag - lag;
+		const bool moved = magnitude(shift) > 0.0012;
+		const bool confirmed = moved && probe.time - pendingShiftTime < 0.45
+			&& magnitude(shift - pendingShift) < 0.00045;
+		pendingShift = moved ? shift : 0.0;
+		pendingShiftTime = probe.time;
+		if (outside || confirmed)
+		{
+			// Return a moved echo to its learned delay. Discard the model when it no longer has a usable path.
+			const bool reset = lag < 0.001 || magnitude(shift) > 0.015;
+			if (outside && !confirmed)
+				workingLag = earlyEcho;
+			referenceLead = offset + workingLag;
+			leadTime = now;
+			if (reset)
+				leadRate = 0.0;
+			matchCount = 0;
+			pendingShift = 0.0;
+			realign |= reset;
+			return true;
+		}
+		if (noisy)
+			trackSignalRate(probe.time, offset, now);
+		return false;
+	}
+
+	// Measure relative rate over several independent correlation windows.
+	void trackSignalRate(double time, double offset, double now)
+	{
+		const auto previous = matches[(matchNext + matches.size() - 1) % matches.size()];
+		if (matchCount != 0 && (time <= previous.time
+			|| magnitude(offset - previous.offset) > 0.0007 + (time - previous.time) * clockSlew))
+			matchCount = 0;
+		matches[matchNext] = {time, offset};
+		matchNext = (matchNext + 1) % matches.size();
+		matchCount = std::min<unsigned>(matchCount + 1, matches.size());
+		if (matchCount < matches.size())
+			return;
+
+		const auto first = matches[matchNext];
+		const double span = time - first.time;
+		double x = 0.0, y = 0.0, square = 0.0, cross = 0.0;
+		for (const auto& match : matches)
+		{
+			const double t = (match.time - first.time) / span;
+			x += t;
+			y += match.offset;
+			square += t * t;
+			cross += t * match.offset;
+		}
+		const double rate = (cross - x * y / matchCount) / ((square - x * x / matchCount) * span);
+		const double target = magnitude(rate) > 0.00005 ? std::clamp(rate, -clockSlew, clockSlew) : 0.0;
+		referenceLead = leadAt(now);
+		leadTime = now;
+		leadRate += (target - leadRate) * std::clamp(time - previous.time, 0.0, 0.25);
+	}
+
+	// Give the canceller a continuous microphone timeline while keeping wet output indexed by delivered frames.
+	void cancelUntil(uint64_t base)
+	{
+		const double period = 1.0 / processingRate;
+		while (nextNear < base + block)
+		{
+			std::array<std::array<spx_int16_t, maxBlock>, maxChannels> input{};
+			std::array<uint64_t, maxBlock> destination;
+			unsigned filledBlock = 0;
+			bool restart = realign;
+			realign = false;
+			while (filledBlock < block && nextNear < base + 2 * block)
+			{
+				const unsigned offset = nextNear - base;
+				const bool lookAhead = offset >= block;
+				const unsigned index = lookAhead ? offset - block : offset;
+				const auto& frame = (lookAhead ? incomingTime : nearTime)[index];
+				const auto& signal = lookAhead ? incoming : near;
+				if (lastGap != nextNear && (frame.gap != 0 || frame.restart))
+				{
+					if (frame.restart && filledBlock != 0)
+						break;
+					lastGap = nextNear;
+					gapFrames = frame.gap;
+					restart |= frame.restart;
+				}
+
+				if (gapFrames < 0)
+				{
+					// Overlapping microphone buffers repeat time the canceller already heard.
+					for (unsigned channel = 0; channel < channels; ++channel)
+						cancelled[channel][nextNear % (2 * maxBlock)] = signal[channel][index];
+					++gapFrames;
+					++nextNear;
+					continue;
+				}
+
+				const double time = frame.time - gapFrames * period;
+				far[filledBlock] = pcm(history.sample(time + leadAt(time), period));
+				if (gapFrames != 0)
+				{
+					destination[filledBlock] = std::numeric_limits<uint64_t>::max();
+					--gapFrames;
+				}
+				else
+				{
+					destination[filledBlock] = nextNear++;
+					for (unsigned channel = 0; channel < channels; ++channel)
+						input[channel][filledBlock] = signal[channel][index];
+				}
+				++filledBlock;
+			}
+			if (filledBlock == 0)
+			{
+				realign |= restart;
+				continue;
+			}
+			std::fill(far.begin() + filledBlock, far.begin() + block, 0);
+			cancelBlock(input, destination, filledBlock, history.takeRestart() || restart);
+		}
+	}
+
+	void cancelBlock(const std::array<std::array<spx_int16_t, maxBlock>, maxChannels>& input,
+		const std::array<uint64_t, maxBlock>& destination, unsigned filledBlock, bool restart)
+	{
 		const bool hasReference = std::any_of(far.begin(), far.begin() + block, [](auto v) { return v != 0; });
+		if (restart)
+		{
+			for (unsigned channel = 0; channel < channels; ++channel)
+				speex_echo_state_reset(microphones[channel].echo.get());
+			if (hasReference || tail != 0)
+				protectThroughWet = writtenWet + micRate * tailBlocks / blocksPerSecond;
+			tail = 0;
+		}
+
 		const bool wasActive = tail != 0;
 		tail = hasReference ? tailBlocks : (wasActive ? tail - 1 : 0);
 		const bool active = hasReference || wasActive;
 		for (unsigned channel = 0; channel < channels; ++channel)
 		{
 			auto& filters = microphones[channel];
-			std::array<spx_int16_t, maxBlock> plain;
-			std::array<spx_int16_t, maxBlock> automatic;
+			std::array<spx_int16_t, maxBlock> residual;
 			if (active)
-				speex_echo_cancellation(filters.echo.get(), near[channel].data(), far.data(), plain.data());
+				speex_echo_cancellation(filters.echo.get(), input[channel].data(), far.data(), residual.data());
 			else
-				std::copy_n(near[channel].data(), block, plain.data());
+				std::copy_n(input[channel].data(), block, residual.data());
+
+			for (unsigned i = 0; i < filledBlock; ++i)
+				if (destination[i] != std::numeric_limits<uint64_t>::max())
+					cancelled[channel][destination[i] % (2 * maxBlock)] = residual[i];
 
 			filters.connectEcho(active);
+			if (wasActive && tail == 0)
+				speex_echo_state_reset(filters.echo.get());
+		}
+	}
+
+	// The second captured block leaves time for the matching playback callback to arrive.
+	void processBlock()
+	{
+		align();
+		const uint64_t base = processedFrames - 2 * block;
+		cancelUntil(base);
+		for (unsigned channel = 0; channel < channels; ++channel)
+		{
+			auto& filters = microphones[channel];
+			std::array<spx_int16_t, maxBlock> plain;
+			std::array<spx_int16_t, maxBlock> automatic;
+			for (unsigned i = 0; i < block; ++i)
+				plain[i] = cancelled[channel][(base + i) % (2 * maxBlock)];
 			std::copy_n(plain.data(), block, automatic.data());
 			// Keep both overlap windows warm so gain can change inside a block.
 			speex_preprocess_run(filters.plain.get(), plain.data());
@@ -485,8 +903,6 @@ struct VoiceProcessor::State
 				processed[(i * 2) * channels + channel] = plain[i] / pcmScale;
 				processed[(i * 2 + 1) * channels + channel] = automatic[i] / pcmScale;
 			}
-			if (wasActive && tail == 0)
-				speex_echo_state_reset(filters.echo.get());
 		}
 
 		const unsigned produced = convert(toMic, 2 * channels, processed.data(), block,
@@ -496,7 +912,7 @@ struct VoiceProcessor::State
 				wet.data() + (writtenWet % wetCapacity) * 2 * channels);
 	}
 
-	void capture(float* samples, size_t frames, double stamp)
+	void capture(float* samples, size_t frames, double stamp, double sampleTime)
 	{
 		if (frames == 0)
 			return;
@@ -507,16 +923,20 @@ struct VoiceProcessor::State
 			dryMix = bypass.load(std::memory_order_relaxed);
 			gainMix = gain.load(std::memory_order_relaxed);
 		}
-		// GUESS: A capture restart invalidates the learned echo path.
-		if (micClock.observe(stamp, micFrames / microphone.sampleRate))
-		{
-			for (unsigned channel = 0; channel < channels; ++channel)
-				speex_echo_state_reset(microphones[channel].echo.get());
-			tail = 0;
-		}
-
+		const double position = micFrames / microphone.sampleRate;
+		const auto update = micClock.observe(stamp, position, sampleTime, microphone.sampleRate);
 		const double step = double(micRate) / (processingRate * microphone.sampleRate);
-		const double delay = inputDelay(fromMic) / microphone.sampleRate - earlyEcho;
+		if (update.restart)
+		{
+			pendingRestart = true;
+			pendingGap = 0;
+		}
+		else
+			pendingGap += static_cast<int>(std::round(update.gap / step));
+
+		if (update.recheck)
+			recheckBlocks = 2 * blocksPerSecond;
+		const double delay = inputDelay(fromMic) / microphone.sampleRate;
 		std::array<float, chunkFrames * maxChannels> clean;
 		std::array<float, maxConverted * maxChannels> converted;
 		for (size_t offset = 0; offset < frames;)
@@ -533,12 +953,16 @@ struct VoiceProcessor::State
 				if (filled == block)
 				{
 					if (processedFrames > block)
-						processBlock(step, delay);
+						processBlock();
 					near.swap(incoming);
+					nearTime.swap(incomingTime);
 					filled = 0;
 				}
 				for (unsigned channel = 0; channel < channels; ++channel)
 					incoming[channel][filled] = pcm(converted[i * channels + channel]);
+				incomingTime[filled] = {micClock.at(processedFrames * step - delay), pendingGap, pendingRestart};
+				pendingGap = 0;
+				pendingRestart = false;
 				++filled;
 			}
 
@@ -557,8 +981,13 @@ struct VoiceProcessor::State
 					float& sample = chunk[i * channels + channel];
 					const float drySample = delayed[channel];
 					delayed[channel] = finiteSample(sample);
-					const float wetSample = ready ? boundedSample(mix(ready[channel],
+					float wetSample = ready ? boundedSample(mix(ready[channel],
 						ready[channels + channel], gainWeight)) : 0.0f;
+					if (ready && wetFrame < protectThroughWet)
+					{
+						const float peak = std::abs(drySample);
+						wetSample = std::clamp(wetSample, -peak, peak);
+					}
 					sample = mix(wetSample, drySample, dryWeight);
 				}
 				dryMix = advanceMix(dryMix, dryEnabled, fadeStep);
@@ -576,15 +1005,15 @@ VoiceProcessor::VoiceProcessor(const Format& microphone, const Format& speaker)
 
 VoiceProcessor::~VoiceProcessor() = default;
 
-void VoiceProcessor::playback(const float* samples, size_t frames, double hostSeconds)
+void VoiceProcessor::playback(const float* samples, size_t frames, double hostSeconds, double sampleTime)
 {
 	if (frames != 0)
-		m_state->playback(samples, frames, hostSeconds);
+		m_state->playback(samples, frames, hostSeconds, sampleTime);
 }
 
-void VoiceProcessor::capture(float* samples, size_t frames, double hostSeconds)
+void VoiceProcessor::capture(float* samples, size_t frames, double hostSeconds, double sampleTime)
 {
-	m_state->capture(samples, frames, hostSeconds);
+	m_state->capture(samples, frames, hostSeconds, sampleTime);
 }
 
 size_t VoiceProcessor::latencyFrames() const
