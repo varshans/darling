@@ -1392,6 +1392,7 @@ foreach (entry IN ITEMS
 		"appkit_outline_view_column_indentation|cocotron/tests/appkit-outline-view-column-indentation.m|AppKit|DISPLAY"
 		"appkit_posted_pointer_event_window|cocotron/tests/appkit-posted-pointer-event-window.m|AppKit,ApplicationServices,CoreGraphics|DISPLAY"
 		"appkit_print_info_settings|cocotron/tests/appkit-print-info-settings.m|AppKit|"
+		"appkit_print_header_footer|cocotron/tests/appkit-print-header-footer.m|AppKit,CoreGraphics|"
 		"appkit_progress_intrinsic_size|cocotron/tests/appkit-progress-intrinsic-size.m|AppKit|DISPLAY"
 		"appkit_ruler_mark_color|cocotron/tests/appkit-ruler-mark-color.m|AppKit|"
 		"appkit_screen_display_link|cocotron/tests/appkit-screen-display-link.m|AppKit,QuartzCore|DISPLAY"
@@ -1485,6 +1486,7 @@ foreach (entry IN ITEMS
 		"foundation_kvc_set_values_null|foundation/tests/kvc-set-values-null.m||X86_64"
 		"nsfilecoordinator_access_rules|foundation/tests/nsfilecoordinator-access-rules.m||"
 		"nsfilecoordinator_error|foundation/tests/nsfilecoordinator-error.m||"
+		"unarchiver_version_for_class_name|foundation/tests/unarchiver-version-for-class-name.m||"
 		"nsfilecoordinator_presenter_order|foundation/tests/nsfilecoordinator-presenter-order.m||"
 		"nsfilehandle_close_in_handler|foundation/tests/nsfilehandle-close-in-handler.m||"
 		"nsfilewrapper_subclass_alloc|foundation/tests/nsfilewrapper-subclass-alloc.m||"
@@ -1512,6 +1514,24 @@ foreach (entry IN ITEMS
 		"appkit_glyph_arrays|cocotron/tests/appkit-glyph-arrays.m|AppKit|DISPLAY"
 		"appkit_graphics_state_without_context|cocotron/tests/appkit-graphics-state-without-context.m|AppKit|"
 		"appkit_imagerep_integer_types|cocotron/tests/appkit-imagerep-integer-types.m|AppKit|"
+		"appkit_imageview_drag_drop|cocotron/tests/appkit-imageview-drag-drop.m|AppKit,CoreGraphics|"
+		"appkit_imageview_cut_copy_paste|cocotron/tests/appkit-imageview-cut-copy-paste.m|AppKit,CoreGraphics|"
+		"appkit_animated_imageview|cocotron/tests/appkit-animated-imageview.m|AppKit,CoreGraphics|DISPLAY"
+		"appkit_scrollview_contentview_background|cocotron/tests/appkit-scrollview-contentview-background.m|AppKit,CoreGraphics|"
+		"appkit_scrollview_preferred_scroller_style|cocotron/tests/appkit-scrollview-preferred-scroller-style.m|AppKit|"
+		"appkit_nib_outlet_exceptions|cocotron/tests/appkit-nib-outlet-exceptions.m|AppKit|"
+		"appkit_application_deactivate_hide|cocotron/tests/appkit-application-deactivate-hide.m|AppKit|DISPLAY"
+		"appkit_binding_oneway_transformer|cocotron/tests/appkit-binding-oneway-transformer.m|AppKit|"
+		"appkit_view_frame_rotation|cocotron/tests/appkit-view-frame-rotation.m|AppKit,CoreGraphics,QuartzCore|"
+		"appkit_view_rotation_center_and_base|cocotron/tests/appkit-view-rotation-center-and-base.m|AppKit,CoreGraphics|"
+		"appkit_view_bounds_rotation|cocotron/tests/appkit-view-bounds-rotation.m|AppKit,CoreGraphics|"
+		"appkit_help_manager|cocotron/tests/appkit-help-manager.m|AppKit|DISPLAY"
+		"appkit_color_panel_mode|cocotron/tests/appkit-color-panel-mode.m|AppKit|DISPLAY"
+		"appkit_textfield_emphasized_colors|cocotron/tests/appkit-textfield-emphasized-colors.m|AppKit|"
+		"appkit_print_horizontal_pagination|cocotron/tests/appkit-print-horizontal-pagination.m|AppKit,CoreGraphics|DISPLAY"
+		"nsworkspace_file_operations|cocotron/tests/nsworkspace-file-operations.m|AppKit|"
+		"coregraphics_pattern_text|cocotron/tests/coregraphics-pattern-text.c|CoreGraphics,CoreFoundation|"
+		"coregraphics_pdf_context_advances_colors|cocotron/tests/coregraphics-pdf-context-advances-colors.c|CoreGraphics,CoreFoundation|"
 		"appkit_layout_anchor_distances|cocotron/tests/appkit-layout-anchor-distances.m|AppKit|DISPLAY"
 		"appkit_panel_named_key_while_made|cocotron/tests/appkit-panel-named-key-while-made.m|AppKit|DISPLAY"
 		"appkit_split_view_missing_divider|cocotron/tests/appkit-split-view-missing-divider.m|AppKit|DISPLAY"
@@ -1586,6 +1606,8 @@ foreach (entry IN ITEMS
 		"cfurlcredential|cfnetwork/tests/cfurlcredential.m|CFNetwork,CoreFoundation|"
 		"cfurlrequest_http_message|cfnetwork/tests/cfurlrequest-http-message.m|CFNetwork,CoreFoundation|"
 		"cfurlresponse_expiration_time|cfnetwork/tests/cfurlresponse-expiration-time.m|CFNetwork,CoreFoundation|"
+		"nsurlprotectionspace_traps|cfnetwork/tests/nsurlprotectionspace-traps.m|Foundation,CFNetwork,CoreFoundation|"
+		"url_set_resource_property_leak|corefoundation/tests/url-set-resource-property-leak.m|Foundation,CoreFoundation|"
 		"xnu_memorystatus_pressure|xnu/darling/tests/memorystatus-pressure.c||"
 		"foundation_nsbundle_principal_class_main|foundation/tests/nsbundle-principal-class-main.m|Foundation|"
 		"foundation_nsbundle_url_arguments|foundation/tests/nsbundle-url-arguments.m|Foundation|"
@@ -7627,10 +7649,11 @@ darling_guest_test(avfaudio_record_permission LIBRARIES Foundation AVFoundation 
 	endif()
 endif()
 
-# UIFoundation: hit testing of tabs and attachments, and the height and baseline of lines
+# UIFoundation: hit testing of tabs and attachments, the height and baseline of lines, and the text after a tab
 if (COMPONENT_gui)
 	darling_guest_test(uifoundation_hit_test_tabs DISPLAY LIBRARIES AppKit)
 	darling_guest_test(uifoundation_line_heights DISPLAY LIBRARIES AppKit)
+	darling_guest_test(uifoundation_tab_stop_alignment DISPLAY LIBRARIES AppKit)
 endif()
 
 # HealthKit without health data, from Objective-C
