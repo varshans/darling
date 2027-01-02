@@ -595,8 +595,9 @@ elif [ "$(rc open-c)" = 0 ] && window C 30; then
 	if waitfor 15 "$work/C/a copy.txt"; then pass "context menu: Duplicate"; else fail "context menu: Duplicate: C has: $(ls "$work/C" | tr '\n' '|')"; fi
 	sleep 3
 
-	# Compress, the seventh row
+	# Compress, the seventh row. "a copy.txt" is sorted before "a.txt", which is the second item now
 	WID=$cwid
+	read -r ax ay <<<"$(at "$(item_x 1)" $item_up)"
 	rpress "$ax" "$ay"
 	press $((ax + 40)) $((ay + 133))
 	if waitfor 60 "$work/C/a.txt.zip"; then pass "context menu: Compress makes a.txt.zip"; else fail "context menu: Compress: C has: $(ls "$work/C" | tr '\n' '|')"; fi

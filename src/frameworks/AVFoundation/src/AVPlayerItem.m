@@ -19,6 +19,7 @@
 */
 
 #import "AVPlaybackPrivate.h"
+#import <AVFoundation/AVTime.h>
 #import <AVFoundation/AVURLAsset.h>
 #import <darling-stub-forwarding.h>
 
@@ -65,26 +66,70 @@
 
 - (void)_setStatus:(AVPlayerItemStatus)status error:(NSError *)error
 {
+    for (NSString *key in @[ @"duration", @"presentationSize", @"tracks" ])
+        [self willChangeValueForKey:key];
     [self willChangeValueForKey:@"status"];
     [self willChangeValueForKey:@"error"];
+    [self willChangeValueForKey:@"playbackLikelyToKeepUp"];
+    [self willChangeValueForKey:@"playbackBufferFull"];
+    [self willChangeValueForKey:@"playbackBufferEmpty"];
+    [self willChangeValueForKey:@"loadedTimeRanges"];
+    [self willChangeValueForKey:@"seekableTimeRanges"];
     _playerItem->status = status;
-    [_playerItem->error release];
+    NSError *oldError = _playerItem->error;
     _playerItem->error = [error retain];
+    [oldError release];
+    [self didChangeValueForKey:@"seekableTimeRanges"];
+    [self didChangeValueForKey:@"loadedTimeRanges"];
+    [self didChangeValueForKey:@"playbackBufferEmpty"];
+    [self didChangeValueForKey:@"playbackBufferFull"];
+    [self didChangeValueForKey:@"playbackLikelyToKeepUp"];
     [self didChangeValueForKey:@"error"];
     [self didChangeValueForKey:@"status"];
+    for (NSString *key in @[ @"tracks", @"presentationSize", @"duration" ])
+        [self didChangeValueForKey:key];
 }
 
 - (AVPlayerItemStatus)status { return (AVPlayerItemStatus)_playerItem->status; }
 - (NSError *)error { return _playerItem->error; }
 - (AVAsset *)asset { return _playerItem->asset; }
-- (CMTime)duration { return [_playerItem->asset duration]; }
-- (CGSize)presentationSize { return [_playerItem->asset naturalSize]; }
+// The properties of an item do not wait for a remote asset: until it is loaded, they have no value.
+- (BOOL)_assetIsLoaded
+{
+    AVAsset *asset = _playerItem->asset;
+    return ![asset isKindOfClass:[AVURLAsset class]] || [(AVURLAsset *)asset _isLoaded];
+}
+
+- (CMTime)duration { return [self _assetIsLoaded] ? [_playerItem->asset duration] : kCMTimeIndefinite; }
+- (CGSize)presentationSize { return [self _assetIsLoaded] ? [_playerItem->asset naturalSize] : CGSizeZero; }
+- (BOOL)isPlaybackLikelyToKeepUp { return _playerItem->status == AVPlayerItemStatusReadyToPlay; }
+- (BOOL)isPlaybackBufferFull { return _playerItem->status == AVPlayerItemStatusReadyToPlay; }
+- (BOOL)isPlaybackBufferEmpty { return _playerItem->status != AVPlayerItemStatusReadyToPlay; }
+
+- (NSArray<NSValue *> *)_availableTimeRanges
+{
+    if (_playerItem->status != AVPlayerItemStatusReadyToPlay)
+        return [NSArray array];
+    CMTime dur = [self duration];
+    if (!CMTIME_IS_NUMERIC(dur) || CMTimeCompare(dur, kCMTimeZero) <= 0)
+        return [NSArray array];
+    return [NSArray arrayWithObject:[NSValue valueWithCMTimeRange:CMTimeRangeMake(kCMTimeZero, dur)]];
+}
+
+- (NSArray<NSValue *> *)loadedTimeRanges { return [self _availableTimeRanges]; }
+- (NSArray<NSValue *> *)seekableTimeRanges
+{
+    AVPlayer *player = _playerItem->player;
+    return !player || [[player _internal] canSeek] ? [self _availableTimeRanges] : [NSArray array];
+}
 // The tracks follow the tracks of the asset, one for each. They are made on first use, once the asset has
 // tracks, and then stay the same objects, so that a change of -[AVPlayerItemTrack setEnabled:] persists.
 - (NSArray<AVPlayerItemTrack *> *)tracks
 {
     @synchronized (self) {
         if (!_playerItem->tracks) {
+            if (![self _assetIsLoaded])
+                return [NSArray array];
             NSMutableArray *itemTracks = [NSMutableArray array];
             for (AVAssetTrack *assetTrack in [_playerItem->asset tracks]) {
                 AVPlayerItemTrack *itemTrack = [[AVPlayerItemTrack alloc] _initWithAssetTrack:assetTrack];
@@ -163,6 +208,8 @@
 - (void)stepByCount:(NSInteger)stepCount
 {
     float rate = 30.0f;
+    if (![self _assetIsLoaded])
+        return;
     for (AVAssetTrack *track in [_playerItem->asset tracksWithMediaType:AVMediaTypeVideo]) {
         if ([track nominalFrameRate] > 0) {
             rate = [track nominalFrameRate];

@@ -1392,6 +1392,7 @@ foreach (entry IN ITEMS
 		"appkit_outline_view_column_indentation|cocotron/tests/appkit-outline-view-column-indentation.m|AppKit|DISPLAY"
 		"appkit_posted_pointer_event_window|cocotron/tests/appkit-posted-pointer-event-window.m|AppKit,ApplicationServices,CoreGraphics|DISPLAY"
 		"appkit_print_info_settings|cocotron/tests/appkit-print-info-settings.m|AppKit|"
+		"appkit_print_header_footer|cocotron/tests/appkit-print-header-footer.m|AppKit,CoreGraphics|"
 		"appkit_progress_intrinsic_size|cocotron/tests/appkit-progress-intrinsic-size.m|AppKit|DISPLAY"
 		"appkit_ruler_mark_color|cocotron/tests/appkit-ruler-mark-color.m|AppKit|"
 		"appkit_screen_display_link|cocotron/tests/appkit-screen-display-link.m|AppKit,QuartzCore|DISPLAY"
@@ -1485,6 +1486,7 @@ foreach (entry IN ITEMS
 		"foundation_kvc_set_values_null|foundation/tests/kvc-set-values-null.m||X86_64"
 		"nsfilecoordinator_access_rules|foundation/tests/nsfilecoordinator-access-rules.m||"
 		"nsfilecoordinator_error|foundation/tests/nsfilecoordinator-error.m||"
+		"unarchiver_version_for_class_name|foundation/tests/unarchiver-version-for-class-name.m||"
 		"nsfilecoordinator_presenter_order|foundation/tests/nsfilecoordinator-presenter-order.m||"
 		"nsfilehandle_close_in_handler|foundation/tests/nsfilehandle-close-in-handler.m||"
 		"nsfilewrapper_subclass_alloc|foundation/tests/nsfilewrapper-subclass-alloc.m||"
@@ -1512,6 +1514,24 @@ foreach (entry IN ITEMS
 		"appkit_glyph_arrays|cocotron/tests/appkit-glyph-arrays.m|AppKit|DISPLAY"
 		"appkit_graphics_state_without_context|cocotron/tests/appkit-graphics-state-without-context.m|AppKit|"
 		"appkit_imagerep_integer_types|cocotron/tests/appkit-imagerep-integer-types.m|AppKit|"
+		"appkit_imageview_drag_drop|cocotron/tests/appkit-imageview-drag-drop.m|AppKit,CoreGraphics|"
+		"appkit_imageview_cut_copy_paste|cocotron/tests/appkit-imageview-cut-copy-paste.m|AppKit,CoreGraphics|"
+		"appkit_animated_imageview|cocotron/tests/appkit-animated-imageview.m|AppKit,CoreGraphics|DISPLAY"
+		"appkit_scrollview_contentview_background|cocotron/tests/appkit-scrollview-contentview-background.m|AppKit,CoreGraphics|"
+		"appkit_scrollview_preferred_scroller_style|cocotron/tests/appkit-scrollview-preferred-scroller-style.m|AppKit|"
+		"appkit_nib_outlet_exceptions|cocotron/tests/appkit-nib-outlet-exceptions.m|AppKit|"
+		"appkit_application_deactivate_hide|cocotron/tests/appkit-application-deactivate-hide.m|AppKit|DISPLAY"
+		"appkit_binding_oneway_transformer|cocotron/tests/appkit-binding-oneway-transformer.m|AppKit|"
+		"appkit_view_frame_rotation|cocotron/tests/appkit-view-frame-rotation.m|AppKit,CoreGraphics,QuartzCore|"
+		"appkit_view_rotation_center_and_base|cocotron/tests/appkit-view-rotation-center-and-base.m|AppKit,CoreGraphics|"
+		"appkit_view_bounds_rotation|cocotron/tests/appkit-view-bounds-rotation.m|AppKit,CoreGraphics|"
+		"appkit_help_manager|cocotron/tests/appkit-help-manager.m|AppKit|DISPLAY"
+		"appkit_color_panel_mode|cocotron/tests/appkit-color-panel-mode.m|AppKit|DISPLAY"
+		"appkit_textfield_emphasized_colors|cocotron/tests/appkit-textfield-emphasized-colors.m|AppKit|"
+		"appkit_print_horizontal_pagination|cocotron/tests/appkit-print-horizontal-pagination.m|AppKit,CoreGraphics|DISPLAY"
+		"nsworkspace_file_operations|cocotron/tests/nsworkspace-file-operations.m|AppKit|"
+		"coregraphics_pattern_text|cocotron/tests/coregraphics-pattern-text.c|CoreGraphics,CoreFoundation|"
+		"coregraphics_pdf_context_advances_colors|cocotron/tests/coregraphics-pdf-context-advances-colors.c|CoreGraphics,CoreFoundation|"
 		"appkit_layout_anchor_distances|cocotron/tests/appkit-layout-anchor-distances.m|AppKit|DISPLAY"
 		"appkit_panel_named_key_while_made|cocotron/tests/appkit-panel-named-key-while-made.m|AppKit|DISPLAY"
 		"appkit_split_view_missing_divider|cocotron/tests/appkit-split-view-missing-divider.m|AppKit|DISPLAY"
@@ -1586,6 +1606,8 @@ foreach (entry IN ITEMS
 		"cfurlcredential|cfnetwork/tests/cfurlcredential.m|CFNetwork,CoreFoundation|"
 		"cfurlrequest_http_message|cfnetwork/tests/cfurlrequest-http-message.m|CFNetwork,CoreFoundation|"
 		"cfurlresponse_expiration_time|cfnetwork/tests/cfurlresponse-expiration-time.m|CFNetwork,CoreFoundation|"
+		"nsurlprotectionspace_traps|cfnetwork/tests/nsurlprotectionspace-traps.m|Foundation,CFNetwork,CoreFoundation|"
+		"url_set_resource_property_leak|corefoundation/tests/url-set-resource-property-leak.m|Foundation,CoreFoundation|"
 		"xnu_memorystatus_pressure|xnu/darling/tests/memorystatus-pressure.c||"
 		"foundation_nsbundle_principal_class_main|foundation/tests/nsbundle-principal-class-main.m|Foundation|"
 		"foundation_nsbundle_url_arguments|foundation/tests/nsbundle-url-arguments.m|Foundation|"
@@ -2715,6 +2737,39 @@ if (SWIFT_TOOLCHAIN_FOUND AND TARGET swiftWidgetKit AND "x86_64" IN_LIST DARLING
 		COMMAND ${launcher} shell /usr/bin/env DYLD_FORCE_PLATFORM=6
 			/Volumes/SystemRoot$<TARGET_FILE:widgetkit_values_catalyst_x86_64>)
 	set_tests_properties(widgetkit_values_x86_64 widgetkit_values_catalyst_x86_64 PROPERTIES TIMEOUT 120)
+endif()
+
+# The view modifiers that AppIntents adds to SwiftUI, in a macOS and a Mac Catalyst process (see WidgetKit's test).
+if (SWIFT_TOOLCHAIN_FOUND AND TARGET swift_AppIntents_SwiftUI AND "x86_64" IN_LIST DARLING_ARCHS)
+	set(swift_dir "${CMAKE_SOURCE_DIR}/src/external/swift")
+	set(DARLING_SWIFT_STDLIB_MODULES "${swift_dir}/stdlib-modules")
+	set(source "${CMAKE_CURRENT_SOURCE_DIR}/appintents_swiftui.swift")
+	add_darling_swift_object(appintents_swiftui_test
+		SOURCES "${source}"
+		MODULES _AppIntents_SwiftUI AppIntents SwiftUI Foundation Darwin
+		FLAGS "@${CMAKE_BINARY_DIR}/src/external/swift/openswiftui-test-flags.rsp"
+			-Xfrontend -enable-cross-import-overlays)
+	foreach (name IN ITEMS appintents_swiftui appintents_swiftui_catalyst)
+		set(link_flags)
+		if (name STREQUAL appintents_swiftui_catalyst)
+			set(link_flags "\"-Wl,-sectcreate,__DATA,__allow_alt_plat,${source}\"")
+		endif()
+		add_darling_executable(${name}_x86_64 ARCHS x86_64 SOURCES ${appintents_swiftui_test_OBJECT})
+		set_target_properties(${name}_x86_64 PROPERTIES LINKER_LANGUAGE C)
+		set_property(TARGET ${name}_x86_64 APPEND_STRING PROPERTY LINK_FLAGS
+			" -mmacosx-version-min=${DARLING_SWIFT_DEPLOYMENT_TARGET} \"-Wl,-L,${CMAKE_BINARY_DIR}/src/external/swift\" \"-Wl,-L,${CMAKE_BINARY_DIR}/src/frameworks/AppIntents\" \"-Wl,-L,${CMAKE_BINARY_DIR}/src/frameworks/_AppIntents_SwiftUI\" \"-Wl,-L,${swift_dir}\" ${link_flags}")
+		add_dependencies(${name}_x86_64 swift_AppIntents_SwiftUI)
+		target_link_libraries(${name}_x86_64 swift_AppIntents_SwiftUI swiftAppIntents swiftSwiftUI Foundation objc
+			"${swift_dir}/libswiftCore.dylib" swiftFoundation)
+	endforeach()
+	# Both have the same object. In a build with make, only one of them may compile it.
+	add_dependencies(appintents_swiftui_catalyst_x86_64 appintents_swiftui_x86_64)
+	add_test(NAME appintents_swiftui_x86_64 COMMAND ${DARLING_TEST_RUNNER} $<TARGET_FILE:appintents_swiftui_x86_64>)
+	list(GET DARLING_TEST_RUNNER 0 launcher)
+	add_test(NAME appintents_swiftui_catalyst_x86_64
+		COMMAND ${launcher} shell /usr/bin/env DYLD_FORCE_PLATFORM=6
+			/Volumes/SystemRoot$<TARGET_FILE:appintents_swiftui_catalyst_x86_64> catalyst)
+	set_tests_properties(appintents_swiftui_x86_64 appintents_swiftui_catalyst_x86_64 PROPERTIES TIMEOUT 120)
 endif()
 
 # The timeline types of WidgetKit and what it adds to SwiftUI
@@ -4793,6 +4848,22 @@ if (TARGET BookLibrary AND TARGET DataDetectorsUI AND TARGET FMCoreUI AND TARGET
 	endforeach()
 endif()
 
+# Names and functions of HomeUI
+if (TARGET HomeUI AND DARLING_ARCHS_64BIT)
+	darling_guest_test(homeui_framework ARCHS ${DARLING_ARCHS_64BIT})
+	foreach (arch IN LISTS DARLING_ARCHS_64BIT)
+		add_dependencies(homeui_framework_${arch} HomeUI)
+	endforeach()
+endif()
+
+# The Swift names that Home imports
+if (SWIFT_TOOLCHAIN_FOUND AND TARGET HomeAccessoryControlUI AND TARGET HomeUI AND TARGET HomeDataModel AND DARLING_ARCHS_64BIT)
+	darling_guest_test(home_swift_names ARCHS ${DARLING_ARCHS_64BIT} LIBRARIES objc)
+	foreach (arch IN LISTS DARLING_ARCHS_64BIT)
+		add_dependencies(home_swift_names_${arch} Home HomeUI HomeAccessoryControlUI)
+	endforeach()
+endif()
+
 # The functions of PhotosFormats
 if (TARGET PhotosFormats AND DARLING_ARCHS_64BIT)
 	darling_guest_test(photosformats_functions ARCHS ${DARLING_ARCHS_64BIT} LIBRARIES UniformTypeIdentifiers)
@@ -6084,6 +6155,24 @@ darling_guest_test(screencapturekit_frame_rectangles DISPLAY ARCHS x86_64 LIBRAR
 # Screenshots: one frame of a stream
 darling_guest_test(screencapturekit_screenshot DISPLAY ARCHS x86_64 LIBRARIES ScreenCaptureKit AppKit CoreGraphics
 	CoreMedia CoreVideo)
+if ("x86_64" IN_LIST DARLING_ARCHS)
+	# Only X11 can leave windows out of a picture. On Wayland these filters have to be errors. What a ScreenCast portal
+	# gives for the others needs a stand-in portal in a compositor of its own.
+	add_darling_executable(screencapturekit_filters_x86_64 ARCHS x86_64 SOURCES screencapturekit_filters.m)
+	target_link_libraries(screencapturekit_filters_x86_64 objc Foundation ScreenCaptureKit AppKit CoreGraphics CoreMedia
+		CoreVideo)
+	add_test(NAME screencapturekit_filters_x86_64 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/with-x11.sh ${DARLING_TEST_RUNNER}
+		$<TARGET_FILE:screencapturekit_filters_x86_64>)
+	add_test(NAME screencapturekit_filters_refused_x86_64 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/with-wayland.sh
+		${DARLING_TEST_RUNNER} $<TARGET_FILE:screencapturekit_filters_x86_64> refused)
+	set_tests_properties(screencapturekit_filters_x86_64 screencapturekit_filters_refused_x86_64 PROPERTIES TIMEOUT 240
+		SKIP_RETURN_CODE 77)
+	add_test(NAME screencapturekit_filters_portal_x86_64 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/with-portal-stand-in.sh
+		"${ENABLE_PIPEWIRE_CAPTURE}" ${launcher}
+		"${CMAKE_SOURCE_DIR}/src/external/cocotron/tests/coregraphics-portal-displays/run.py"
+		$<TARGET_FILE:screencapturekit_filters_x86_64> both)
+	set_tests_properties(screencapturekit_filters_portal_x86_64 PROPERTIES TIMEOUT 240 SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+endif()
 
 # CommonCrypto: one buffer for CCCrypt input and output
 darling_guest_test(commoncrypto_cbc_in_place)
@@ -7250,6 +7339,37 @@ darling_guest_test(videotoolbox_compression_sizes LIBRARIES VideoToolbox CoreMed
 darling_guest_test(videotoolbox_requested_sizes LIBRARIES VideoToolbox CoreMedia CoreVideo CoreFoundation)
 darling_guest_test(videotoolbox_encode_after_complete LIBRARIES VideoToolbox CoreMedia CoreVideo CoreFoundation)
 
+# AVFoundation and AVKit playback of a movie (the sources are in tests/)
+foreach (entry IN ITEMS
+		"avplayer-buffering-boundary-queue|AVFoundation,CoreMedia,CoreGraphics"
+		"avplayer-http-playback|AVFoundation,CoreMedia,CoreGraphics"
+		"avkit-player-view|AppKit,AVKit,AVFoundation,QuartzCore,CoreGraphics")
+	string(REPLACE "|" ";" entry "${entry}")
+	list(GET entry 0 source)
+	list(GET entry 1 frameworks)
+	string(REPLACE "," ";" frameworks "${frameworks}")
+	string(REPLACE "-" "_" name "${source}")
+	if (NOT EXISTS "${CMAKE_SOURCE_DIR}/tests/${source}.m")
+		continue()
+	endif()
+	foreach (arch IN ITEMS x86_64 i386)
+		if (NOT "${arch}" IN_LIST DARLING_ARCHS)
+			continue()
+		endif()
+		add_darling_executable(${name}_${arch} ARCHS ${arch} SOURCES "${CMAKE_SOURCE_DIR}/tests/${source}.m")
+		target_link_libraries(${name}_${arch} system objc Foundation ${frameworks})
+		# AVFoundation re-exports AVFAudio, which the linker has to find in the build tree
+		if (TARGET AVFAudio)
+			set_property(TARGET ${name}_${arch} APPEND_STRING PROPERTY LINK_FLAGS
+				" -Wl,-dylib_file,/System/Library/Frameworks/AVFAudio.framework/Versions/A/AVFAudio:${CMAKE_BINARY_DIR}/src/frameworks/AVFAudio/AVFAudio")
+			add_dependencies(${name}_${arch} AVFAudio)
+		endif()
+		add_test(NAME ${name}_${arch} COMMAND ${DARLING_TEST_RUNNER} $<TARGET_FILE:${name}_${arch}>
+			"/Volumes/SystemRoot${CMAKE_SOURCE_DIR}/tests/avplayer-fixtures/redblue-h264.mp4")
+		set_tests_properties(${name}_${arch} PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+	endforeach()
+endforeach()
+
 # UIFoundation: the width of a wrapped line (the source is in tests/)
 foreach (arch IN ITEMS x86_64 i386)
 	if (NOT "${arch}" IN_LIST DARLING_ARCHS)
@@ -7596,10 +7716,11 @@ darling_guest_test(avfaudio_record_permission LIBRARIES Foundation AVFoundation 
 	endif()
 endif()
 
-# UIFoundation: hit testing of tabs and attachments, and the height and baseline of lines
+# UIFoundation: hit testing of tabs and attachments, the height and baseline of lines, and the text after a tab
 if (COMPONENT_gui)
 	darling_guest_test(uifoundation_hit_test_tabs DISPLAY LIBRARIES AppKit)
 	darling_guest_test(uifoundation_line_heights DISPLAY LIBRARIES AppKit)
+	darling_guest_test(uifoundation_tab_stop_alignment DISPLAY LIBRARIES AppKit)
 endif()
 
 # HealthKit without health data, from Objective-C

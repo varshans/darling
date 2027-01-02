@@ -123,16 +123,18 @@ struct CountAllocations
 	~CountAllocations() { inCallback = false; }
 };
 
-void play(VoiceProcessor& processor, const float* samples, size_t count, double time)
+constexpr double unknownSample = std::numeric_limits<double>::quiet_NaN();
+
+void play(VoiceProcessor& processor, const float* samples, size_t count, double time, double sample = unknownSample)
 {
 	CountAllocations guard;
-	processor.playback(samples, count, epoch + time);
+	processor.playback(samples, count, epoch + time, sample);
 }
 
-void record(VoiceProcessor& processor, float* samples, size_t count, double time)
+void record(VoiceProcessor& processor, float* samples, size_t count, double time, double sample = unknownSample)
 {
 	CountAllocations guard;
-	processor.capture(samples, count, epoch + time);
+	processor.capture(samples, count, epoch + time, sample);
 }
 
 struct Random
@@ -538,6 +540,158 @@ void echoTests()
 	const Scene room16(16000, 10.025);
 	checkEcho("T1 16k mono", room16, runScene(room16, 16000, 1), rawSpeex(room16), 5, 10, 20);
 
+}
+
+struct TimingCase
+{
+	const char* name;
+	unsigned rate;
+	unsigned frames;
+	double jitter = 0.0;
+	double drift = 0.0;
+	double correction = 0.0;
+	int speakerGap = 0;
+	int micGap = 0;
+	double speakerStart = 0.0;
+	double micStart = 0.0;
+	unsigned speakerChannels = 1;
+	bool doubleTalk = false;
+	double queuedPlayback = 0.0;
+	bool samplePositions = true;
+	bool resetMicPosition = false;
+	double unreportedMicGap = 0.0;
+};
+
+// A short, direct echo exposes errors that a long room delay can hide.
+void timingTests()
+{
+	const TimingCase cases[] = {
+		{"steady", 48000, 480},
+		{"4.4 ms correction", 48000, 480, 0.0, 0.0, 0.0044},
+		{"38 ms host jump", 48000, 480, 0.0, 0.0, -0.038},
+		{"38 ms host-only jump", 48000, 480, 0.0, 0.0, -0.038, 0, 0, 0.0, 0.0, 1, false, 0.0, false},
+		{"38 ms speaker gap", 48000, 480, 0.0, 0.0, 0.0, 38},
+		{"38 ms mic gap", 48000, 480, 0.0, 0.0, 0.0, 0, 38},
+		{"38 ms speaker overlap", 48000, 480, 0.0, 0.0, 0.0, -38},
+		{"38 ms mic overlap", 48000, 480, 0.0, 0.0, 0.0, 0, -38},
+		{"speaker restart", 48000, 480, 0.0, 0.0, 0.0, 310},
+		{"mic restart", 48000, 480, 0.0, 0.0, 0.0, 0, 310},
+		{"unreported mic gap", 48000, 256, 0.0, 0.0, 0.0, 0, 0, 0.0, 0.0, 1, false, 0.0, true, false, 0.038125},
+		{"unreported mic overlap", 48000, 256, 0.0, 0.0, 0.0, 0, 0, 0.0, 0.0, 1, false, 0.0, true, false, -0.004125},
+		{"mic sample counter reset", 48000, 480, 0.0, 0.0, 0.0, 0, 0, 0.0, 0.0, 1, false, 0.0, true, true},
+		{"5 ms jitter", 48000, 128, 0.005},
+		{"20 ms jitter", 44100, 256, 0.020, 0.0, 0.0, 0, 0, 0.0, 0.0, 1, false, 0.020},
+		{"40 ms jitter, stereo", 48000, 128, 0.040, 0.0, 0.0, 0, 0, 0.0, 0.0, 2, false, 0.040},
+		{"40 ms jitter, +300 ppm", 48000, 128, 0.040, 0.0003, 0.0, 0, 0, 0.0, 0.0, 2, false, 0.040},
+		{"40 ms jitter, -300 ppm", 48000, 128, 0.040, -0.0003, 0.0, 0, 0, 0.0, 0.0, 2, false, 0.040},
+		{"40 ms late reference", 48000, 128, 0.040, 0.0, 0.0, 0, 0, 0.0, 0.0, 2},
+		{"late speaker", 48000, 256, 0.0, 0.0, 0.0, 0, 0, 0.180},
+		{"late mic", 48000, 480, 0.0, 0.0, 0.0, 0, 0, 0.0, 0.180},
+		{"+300 ppm, 96 kHz", 96000, 4096, 0.0, 0.0003},
+		{"-300 ppm, 8 kHz", 8000, 64, 0.0, -0.0003},
+		{"double talk", 48000, 480, 0.0, 0.0, 0.0, 0, 0, 0.0, 0.0, 1, true},
+	};
+
+	for (const auto& test : cases)
+	{
+		const auto rate = test.rate;
+		const size_t total = rate * 10;
+		const size_t transition = ((rate * 2 + test.frames - 1) / test.frames) * test.frames;
+		const double speakerStep = 1.0 / (rate * (1.0 + test.drift));
+		const int speakerGap = test.speakerGap * int(rate) / 1000;
+		const int micGap = test.micGap * int(rate) / 1000;
+		const double speakerResume = test.speakerStart + (double(transition) + speakerGap) * speakerStep;
+		const double micResume = test.micStart + (double(transition) + micGap) / rate;
+		const size_t echoDelay = size_t(rate * 0.0000625);
+		auto source = speech(rate, 12, 0xb671dc34, -22.0);
+		std::fill_n(source.begin(), size_t(test.speakerStart * rate), 0.0f);
+		if (speakerGap > 0)
+			std::fill(source.begin() + size_t((test.speakerStart + transition * speakerStep) * rate),
+				source.begin() + size_t(speakerResume * rate), 0.0f);
+		auto near = speech(rate, 12, 0x961da311, -29.0);
+		std::fill_n(near.begin(), rate * 5, 0.0f);
+		VoiceProcessor processor({double(rate), 1}, {double(rate), test.speakerChannels});
+		processor.setAutomaticGain(false);
+		Result output{std::vector<float>(total), processor.latencyFrames()};
+		std::vector<float> echo(total);
+		std::vector<float> nearInput(total);
+		std::vector<float> render(test.frames * test.speakerChannels);
+		Random renderStamps{0x67671234}, micStamps{0xf3120089}, arrivals{0x2d04c1f3};
+		size_t rendered = 0;
+		double renderArrival = 0.0;
+		for (size_t i = 0; i < total; i += test.frames)
+		{
+			const auto count = std::min<size_t>(test.frames, total - i);
+			const double micTime = i < transition ? test.micStart + double(i) / rate
+				: micResume + double(i - transition) / rate;
+			const double offset = i >= transition ? test.unreportedMicGap : 0.0;
+			const double captureArrival = micTime + std::max(offset, 0.0) + count / double(rate)
+				+ test.jitter * (1 + arrivals.bipolar()) / 2;
+			for (;;)
+			{
+				const double renderTime = rendered < transition ? test.speakerStart + rendered * speakerStep
+					: speakerResume + (rendered - transition) * speakerStep;
+				if (std::max(renderTime - test.queuedPlayback, renderArrival) > captureArrival)
+					break;
+				for (size_t j = 0; j < test.frames; ++j)
+				{
+					const float sample = atTime(source, (renderTime + j * speakerStep) * rate);
+					render[j * test.speakerChannels] = test.speakerChannels == 1 ? sample : 0.75f * sample;
+					if (test.speakerChannels == 2)
+						render[2 * j + 1] = 1.25f * sample;
+				}
+				const double correction = rendered >= transition ? test.correction : 0.0;
+				const double renderPosition = double(rendered) + (rendered >= transition ? speakerGap : 0);
+				play(processor, render.data(), test.frames, renderTime + correction + test.jitter * renderStamps.bipolar(),
+					test.samplePositions ? renderPosition : unknownSample);
+				rendered += test.frames;
+				renderArrival = renderTime - test.queuedPlayback + test.jitter * (1 + arrivals.bipolar()) / 2;
+			}
+			for (size_t j = 0; j < count; ++j)
+			{
+				const double t = (micTime + offset) * rate + j;
+				echo[i + j] = t >= echoDelay ? 0.5f * atTime(source, t - echoDelay) : 0.0f;
+				nearInput[i + j] = test.doubleTalk ? atTime(near, t) : 0.0f;
+				output.samples[i + j] = echo[i + j] + nearInput[i + j];
+			}
+			const double micPosition = double(i) + (i < transition ? 0
+				: test.resetMicPosition ? -double(transition) : micGap);
+			record(processor, output.samples.data() + i, count, micTime + test.jitter * micStamps.bipolar(),
+				test.samplePositions ? micPosition : unknownSample);
+		}
+		const auto reduction = [&](unsigned start, unsigned seconds) {
+			return db(power(echo, start * rate, seconds * rate)
+				/ power(output.samples, start * rate + output.delay, seconds * rate));
+		};
+		const double first = reduction(1, 1);
+		const double recovery = reduction(3, 1);
+		const double settled = reduction(7, 2);
+		std::printf("Timing %-25s dB %.3f / %.3f / %.3f", test.name, first, recovery, settled);
+		if (test.doubleTalk)
+		{
+			const auto similarity = compare(nearInput, output, rate, 6, 9);
+			std::printf("; near r %.5f, level %+.4f dB\n", similarity.correlation, similarity.level);
+			CHECK(similarity.correlation >= 0.85, similarity.correlation);
+			CHECK(std::abs(similarity.level) <= 4, similarity.level);
+		}
+		else
+		{
+			if (test.resetMicPosition)
+			{
+				double excess = 0.0;
+				for (size_t i = transition + rate * 4 / 100; i < transition + rate * 16 / 100; ++i)
+					excess = std::max(excess, double(std::abs(output.samples[i + output.delay]) - std::abs(echo[i])));
+				std::printf("; restart peak excess %.8f", excess);
+				CHECK(excess == 0.0, excess);
+			}
+			std::printf("\n");
+			// Late delivery can make the matching reference unavailable within the fixed program latency.
+			const bool late = std::strcmp(test.name, "40 ms late reference") == 0;
+			CHECK(settled >= (late ? 12 : 20), settled);
+			if (test.correction != 0.0 || test.unreportedMicGap != 0.0)
+				CHECK(recovery >= 18, recovery);
+		}
+	}
 }
 
 void driftTest(bool jittered)
@@ -953,6 +1107,8 @@ int main(int argc, char** argv)
 
 	if (run("echo"))
 		echoTests();
+	if (run("timing"))
+		timingTests();
 	if (run("drift"))
 		driftTest(false);
 	if (run("jitter-drift"))
@@ -972,7 +1128,7 @@ int main(int argc, char** argv)
 		threadTest();
 	if (run("cpu"))
 		cpuTest();
-	const bool valid = run("echo") || run("drift") || run("jitter-drift") || run("talk-restart")
+	const bool valid = run("timing") || run("echo") || run("drift") || run("jitter-drift") || run("talk-restart")
 		|| run("mic") || run("edges") || run("threads") || run("cpu");
 	CHECK(valid, argc);
 	std::printf("Main-thread callback allocations %u; allocation hook self-check %u/2\n", allocations, hookHits);

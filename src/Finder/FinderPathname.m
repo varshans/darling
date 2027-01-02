@@ -18,23 +18,14 @@
  */
 
 #import "FinderPathname.h"
-#include <sys/attr.h>
-#include <sys/param.h>
-#include <unistd.h>
 
-// The name as it is stored on the disk. URLs spell accented letters decomposed whatever the disk has, and a program outside
-// Darling finds a file only under the name it was made with.
+// The name as it is stored on the disk. A URL made from a path string has its accented letters decomposed whatever the disk has, and a
+// program outside Darling finds a file only under the name it was made with.
 static NSString *FinderStoredName(NSString *path)
 {
-    struct attrlist wanted = { .bitmapcount = ATTR_BIT_MAP_COUNT, .commonattr = ATTR_CMN_NAME };
-    struct {
-        uint32_t length;
-        attrreference_t name;
-        char text[3 * NAME_MAX + 1];
-    } __attribute__((aligned(4), packed)) found;
-    if (getattrlist([path fileSystemRepresentation], &wanted, &found, sizeof(found), FSOPT_NOFOLLOW) != 0)
-        return nil;
-    return [NSString stringWithUTF8String:(const char *) &found.name + found.name.attr_dataoffset];
+    NSString *name = nil;
+    [[NSURL fileURLWithPath:path isDirectory:NO] getResourceValue:&name forKey:NSURLNameKey error:NULL];
+    return name;
 }
 
 NSString *FinderPathname(NSURL *url)

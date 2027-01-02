@@ -195,6 +195,9 @@ add_framework(AVKit
         objc
         Foundation
         AppKit
+        AVFoundation
+        AVFAudio # re-exported by AVFoundation
+        QuartzCore
 )
 
 # The Mac Catalyst framework of the same name: the classes that exist only on UIKit, over this framework.
